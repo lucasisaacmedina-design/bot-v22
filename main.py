@@ -6,6 +6,7 @@
 # FIX 1: LINEAL_MUERTO tiene prioridad si ADX<12. No parpadea a BAJISTA_SUAVE.
 # FIX 2: SHORT en BAJISTA_SUAVE exige ADX>=15. Sin fuerza no hay SHORT.
 # FIX 3: REG_CONFIRMADO / REG_PENDIENTE para confirmacion 2 vueltas en Parte 2.
+# FIX 4 V61.2 RANGOS NEGRAS ESCALABLE: detectar_SHORT_sym y LOBO_NEGRO leen RANGOS_DESDE_HASTA de arriba, no 20-68 / 30-70 fijo.
 import os, json, threading, time, requests, math
 from datetime import datetime
 from flask import Flask, render_template_string, jsonify, request
@@ -774,7 +775,7 @@ def detectar_RATA_sym(symbol, estrategia_nombre="RATA"):
     except: pass
     return True,f"[{symbol}] {estrategia_nombre} CAZA RSI{int(rsi)} EN RANGO {RANGOS_DESDE_HASTA.get(estrategia_nombre)} {reg_simple} V61.2 TP{TP_FIJO_RATA}% FIJO", 0.90
 
-# ================= FIX 2 - SHORT SOLO CON FUERZA =================
+# ================= FIX 2 - SHORT SOLO CON FUERZA + FIX 4 RANGOS NEGRAS ESCALABLE =================
 def detectar_SHORT_sym(symbol, estrategia_nombre="MOJARRA_NEGRA"):
     d5=get_velas(symbol,"5m",100)
     d1h=get_velas(symbol,"1h",100)
@@ -787,14 +788,23 @@ def detectar_SHORT_sym(symbol, estrategia_nombre="MOJARRA_NEGRA"):
     precio = d1h["closes"][-1]
     ema200 = ema_calc(d1h["closes"], 200)
     adx = adx_calc(d1h["highs"], d1h["lows"], d1h["closes"], 14)
+    # FIX 4 ESCALABLE: lee DESDE-HASTA de RANGOS_DESDE_HASTA, no 20-68 fijo. Si cambias la tabla arriba, solo se aplica.
+    est_key = estrategia_nombre
+    if est_key == "PIRAÑA_NEGRA": est_key = "PIRANA_NEGRA"
+    if est_key in RANGOS_DESDE_HASTA:
+        r_min, r_max = RANGOS_DESDE_HASTA[est_key]
+    else:
+        r_min, r_max = 20, 68
+    if not (r_min <= rsi <= r_max):
+        return False,f"[{symbol}] {estrategia_nombre} RSI{int(rsi)} fuera de rango {r_min}-{r_max} {reg_simple} esperando", 0.30
     if reg_simple == "BAJISTA_SUAVE":
         if adx < 15:
             return False,f"[{symbol}] {estrategia_nombre} BLOQUEADO ADX{adx:.0f}<15 SIN FUERZA {reg_simple}", 0.30
-        if precio < ema200 and 20 <= rsi <= 68:
-            return True,f"[{symbol}] {estrategia_nombre} V61.2 SHORT SUAVE RSI{int(rsi)} <EMA200 ADX{adx:.0f} {reg_simple}", 0.85
+        if precio < ema200:
+            return True,f"[{symbol}] {estrategia_nombre} V61.2 SHORT SUAVE RSI{int(rsi)} EN RANGO {r_min}-{r_max} <EMA200 ADX{adx:.0f} {reg_simple}", 0.85
         return False,f"[{symbol}] {estrategia_nombre} SUAVE RSI{int(rsi)} ADX{adx:.0f} espera V61.2 {reg_simple}", 0.30
-    if precio < ema200 and adx >= 12 and 20 <= rsi <= 68:
-        return True,f"[{symbol}] {estrategia_nombre} V61.2 SHORT RSI{int(rsi)} <EMA200 ADX{adx:.0f} {reg_simple}", 0.85
+    if precio < ema200 and adx >= 12:
+        return True,f"[{symbol}] {estrategia_nombre} V61.2 SHORT RSI{int(rsi)} EN RANGO {r_min}-{r_max} <EMA200 ADX{adx:.0f} {reg_simple}", 0.85
     return False,f"[{symbol}] {estrategia_nombre} RSI{int(rsi)} ADX{adx:.0f} espera V61.2 {reg_simple}", 0.30
 
 def detectar_LOBO_sym(symbol):
@@ -818,9 +828,11 @@ def detectar_LOBO_NEGRO_sym(symbol):
     if reg_simple not in ["BAJISTA","BAJISTA_FUERTE","CRASH"]: return False,f"[{symbol}] LOBO_NEGRO BLOQUEADO Solo BAJISTA_FUERTE {reg_simple}",0.10
     closes=d["closes"]; ema20=sum(closes[-20:])/20
     adx = adx_calc(d["highs"], d["lows"], d["closes"], 14); rsi = rsi_calc(closes,14)
-    if closes[-1] < ema20 and 30 <= rsi <= 70 and adx >= 12:
-        return True,f"[{symbol}] LOBO_NEGRO V61.2 {reg_simple} ADX{adx:.0f} RSI{int(rsi)} TP1.2% FIJO", 0.75
-    return False,f"[{symbol}] LOBO_NEGRO {reg_simple} ADX{adx:.0f} RSI{int(rsi)} fuera 30-70 V61.2",0.35
+    # FIX 4 ESCALABLE: antes 30-70 fijo, ahora lee RANGOS_DESDE_HASTA["LOBO_NEGRO"] = 70-85
+    r_min, r_max = RANGOS_DESDE_HASTA.get("LOBO_NEGRO", (70, 85))
+    if closes[-1] < ema20 and r_min <= rsi <= r_max and adx >= 12:
+        return True,f"[{symbol}] LOBO_NEGRO V61.2 {reg_simple} ADX{adx:.0f} RSI{int(rsi)} EN RANGO {r_min}-{r_max} TP1.2% FIJO", 0.75
+    return False,f"[{symbol}] LOBO_NEGRO {reg_simple} ADX{adx:.0f} RSI{int(rsi)} fuera {r_min}-{r_max} V61.2",0.35
 
 def detectar_TIBURON_sym(symbol):
     d=get_velas(symbol,"1d",210); d1h=get_velas(symbol,"1h",50)
