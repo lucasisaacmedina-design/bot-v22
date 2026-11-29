@@ -2,6 +2,10 @@
 # V61.2: SIN FRENO GENERAL 40/40. CADA BESTIA CAZA EN SU REGIMEN.
 # SOLO 8 MOJARRAS POR MONEDA. MADRES LIBRES EN SU REGIMEN.
 # BAJISTA_SUAVE ANTICIPADO: precio < EMA200 + RSI1H < 50 + cambio24 <= -0.3%
+# FIX V61.2 PARTE 1 - LOBO:
+# FIX 1: LINEAL_MUERTO tiene prioridad si ADX<12. No parpadea a BAJISTA_SUAVE.
+# FIX 2: SHORT en BAJISTA_SUAVE exige ADX>=15. Sin fuerza no hay SHORT.
+# FIX 3: REG_CONFIRMADO / REG_PENDIENTE para confirmacion 2 vueltas en Parte 2.
 import os, json, threading, time, requests, math
 from datetime import datetime
 from flask import Flask, render_template_string, jsonify, request
@@ -46,7 +50,7 @@ TP_FIJO_KRAKEN = 3.0
 MAX_MOJARRAS_POR_MONEDA_V612 = 8
 CORTE_HORAS_V614 = 24
 CORTE_HORAS_CRASH_V614 = 36
-TP_RESCATE_PISO_V614 = 0.2  # PISO POR COMISIONES: 0.2 - 0.15 = +0.05% neto. Nunca bajar a 0.1%
+TP_RESCATE_PISO_V614 = 0.2
 
 CANDIDATAS = ["ETHUSDT","SOLUSDT","DOGEUSDT","ADAUSDT","LINKUSDT","DOTUSDT","LTCUSDT","TRXUSDT","MATICUSDT","SHIBUSDT","PEPEUSDT","SUIUSDT","APTUSDT","ARBUSDT","OPUSDT","NEARUSDT","FILUSDT","INJUSDT","BONKUSDT"]
 MAX_MONEDAS = 40
@@ -135,6 +139,8 @@ KRAKEN_BLOQUEO_HASTA = 0
 CONTADOR_POR_REGIMEN = {}
 EVOLUCION_NIVEL = {}
 REG_ANT = {}
+REG_CONFIRMADO = {}
+REG_PENDIENTE = {}
 ESTRATEGIAS_V45 = {
     "MOJARRA": {"tf": "1m", "desc": "MOJARRA 0.5% LONG LINEAL_MUERTO 52/58/65 V61.2 IDEA MADRE DESDE 52 HASTA 65","rango_tp": (0.5, 0.5), "sl_neto": -2.5, "max_dia": 300,"cooldown": 15, "cooldown_rec": 15,"mercado_ideal": "LINEAL", "tp_fijo_banda": 0.5},
     "MOJARRITA": {"tf": "5m", "desc": "MOJARRITA 0.5% LINEAL_MUERTO V61.2 5-28 x1 DESDE 3 HASTA 28","rango_tp": (0.5, 0.5), "sl_neto": -1.5, "max_dia": 200,"cooldown": 15, "cooldown_rec": 15,"mercado_ideal": "LINEAL_MUERTO", "tp_fijo_banda": 0.5},
@@ -177,7 +183,6 @@ RANGOS_DESDE_HASTA = {
 }
 
 def candado(est, regimen, sym=None):
-    # V61.2: candado SOLO por regimen, nunca general. Cada bestia caza en su regimen.
     r = regimen.split()[0] if regimen else "LINEAL"
     if r == "BAJISTA": r = "BAJISTA_FUERTE"
     if est == "MOJARRITA_SUPERVIVENCIA": return r in ["BAJISTA_SUAVE", "BAJISTA_FUERTE", "CRASH", "SUPERVIVENCIA"]
@@ -192,7 +197,6 @@ def candado(est, regimen, sym=None):
     if r == "SUPERVIVENCIA": return est in ["MOJARRITA_SUPERVIVENCIA"]
     return True
 
-# --- V61.2 RESCATE CON COMISIONES ---
 def tp_rescate_escalonado(pos):
     try:
         dt_entry = pos.get("hora") or pos.get("timestamp")
@@ -242,7 +246,6 @@ def get_usdt_compound_mojarra(balance_actual):
         return min(20.0, 10.0 + extra)
     except: return 10.0
 
-# --- V61.2 CUPO - SOLO 8 MOJARRAS POR MONEDA, SIN FRENO GENERAL ---
 def contar_total_real_V614():
     total = 0
     try:
@@ -253,9 +256,6 @@ def contar_total_real_V614():
     return total
 
 def puede_abrir_V614(sym, estrategia):
-    # V61.2 IDEA MADRE: SIN CANDADO GENERAL 40
-    # Solo 8 mojarras por moneda. Si cierra una, se libera y abre otra.
-    # Madres LOBO, TIBURON, KRAKEN, etc. no cuentan aca, van aparte por regimen.
     if estrategia not in ["MOJARRA","MOJARRITA","MOJARRA_NEGRA","MOJARRITA_SUPERVIVENCIA"]:
         return True, "OK MADRE APARTE"
     count_sym = 0
@@ -689,6 +689,7 @@ def get_umbral_adaptativo(regimen):
     elif reg == "LINEAL": return {"rsi_kraken": max(20, 29.0 + ajuste), "rsi_pirana": 38, "rsi_pirana_negra": 28, "vsa_kraken_base": 1.3, "adx_tiburon": 22}
     else: return {"rsi_kraken": max(18, 27.5 + ajuste), "rsi_pirana": 30, "rsi_pirana_negra": 28, "vsa_kraken_base": 1.6, "adx_tiburon": 20}
 
+# ================= FIX 1 - REGIMEN POR MONEDA, LINEAL_MUERTO PRIMERO =================
 def detectar_regimen_sym(symbol):
     try:
         cambio24 = get_cambio_24h(symbol)
@@ -710,6 +711,9 @@ def detectar_regimen_sym(symbol):
         cambio_1h = 0
         if len(closes_1h) >= 2 and closes_1h[-2] != 0:
             cambio_1h = (precio - closes_1h[-2])/closes_1h[-2]*100
+        # FIX 1: SI ADX<12 Y ATR BAJO = MUERTO, AUNQUE ESTE BAJO EMA200. VA ANTES QUE TODO.
+        if adx_1h < 12 and atr_pct < 0.6:
+            return "LINEAL_MUERTO", f"LINEAL_MUERTO V61.2 MUERTO ADX{adx_1h:.0f} ATR{atr_pct:.2f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['LINEAL_MUERTO']}"
         if rent_14d < -0.12 and precio < ema200 and adx_1h >= 18:
             return "CRASH", f"CRASH V61.2 ADX{adx_1h:.0f} {rent_14d*100:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['CRASH']}"
         if precio < ema200 and adx_1h >= 12:
@@ -720,21 +724,18 @@ def detectar_regimen_sym(symbol):
             return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 -2% 1H ADX{adx_1h:.0f} {cambio_1h:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
         if cambio24 <= -8.0:
             return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 -8% 24H {cambio24:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
-        # V61.2 ANTICIPADO: apenas cruza EMA200 + RSI < 50 + -0.3%, ya es BAJISTA_SUAVE. No esperar al -1%
-        if precio < ema200 and rsi_1h < 50 and cambio24 <= -0.3:
+        # V61.2 ANTICIPADO + FIX 1: ahora exige ADX>=12, si no es MUERTO
+        if precio < ema200 and adx_1h >= 12 and rsi_1h < 50 and cambio24 <= -0.3:
             return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 ANTICIPADO <EMA200 {cambio24:.1f}% RSI{int(rsi_1h)} ADX{adx_1h:.0f} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
-        if precio < ema200 and cambio24 <= -1.0:
+        if precio < ema200 and adx_1h >= 12 and cambio24 <= -1.0:
             return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 <EMA200 {cambio24:.1f}% RSI{int(rsi_1h)} ADX{adx_1h:.0f} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
-        if precio < ema200 and cambio24 <= -0.5 and rsi_1h < 50:
+        if precio < ema200 and adx_1h >= 12 and cambio24 <= -0.5 and rsi_1h < 50:
             return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 <EMA200 {cambio24:.1f}% RSI{int(rsi_1h)} ADX{adx_1h:.0f} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
-        if precio < ema200 and 8 <= adx_1h < 12 and rsi_1h < 50:
-            return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 <EMA200 ADX{adx_1h:.0f} RSI{int(rsi_1h)} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
+        # FIX 1: BORRADA la regla vieja "ADX 8-12 -> BAJISTA_SUAVE". Eso era el bug.
         if precio > ema200 and precio > ema50 and adx_1h >= 18 and rent_14d > 0.04 and rsi_1h >= 45:
             return "ALCISTA_FUERTE", f"FUERTE V61.2 ADX{adx_1h:.0f} {rent_14d*100:+.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['ALCISTA_FUERTE']}"
         if precio > ema200 and 12 <= adx_1h <= 40 and 40 <= rsi_1h <= 80:
             return "ALCISTA", f"ALCISTA V61.2 ADX{adx_1h:.0f} {rent_14d*100:+.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['ALCISTA']}"
-        if adx_1h < 12 and atr_pct < 0.6:
-            return "LINEAL_MUERTO", f"LINEAL_MUERTO V61.2 MUERTO ADX{adx_1h:.0f} ATR{atr_pct:.2f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['LINEAL_MUERTO']}"
         return "LINEAL", f"LINEAL V61.2 ADX{adx_1h:.0f} {rent_14d*100:+.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['LINEAL']}"
     except Exception as e:
         return "LINEAL_MUERTO", f"LINEAL_MUERTO V61.2 Error {e}"
@@ -773,6 +774,7 @@ def detectar_RATA_sym(symbol, estrategia_nombre="RATA"):
     except: pass
     return True,f"[{symbol}] {estrategia_nombre} CAZA RSI{int(rsi)} EN RANGO {RANGOS_DESDE_HASTA.get(estrategia_nombre)} {reg_simple} V61.2 TP{TP_FIJO_RATA}% FIJO", 0.90
 
+# ================= FIX 2 - SHORT SOLO CON FUERZA =================
 def detectar_SHORT_sym(symbol, estrategia_nombre="MOJARRA_NEGRA"):
     d5=get_velas(symbol,"5m",100)
     d1h=get_velas(symbol,"1h",100)
@@ -786,6 +788,8 @@ def detectar_SHORT_sym(symbol, estrategia_nombre="MOJARRA_NEGRA"):
     ema200 = ema_calc(d1h["closes"], 200)
     adx = adx_calc(d1h["highs"], d1h["lows"], d1h["closes"], 14)
     if reg_simple == "BAJISTA_SUAVE":
+        if adx < 15:
+            return False,f"[{symbol}] {estrategia_nombre} BLOQUEADO ADX{adx:.0f}<15 SIN FUERZA {reg_simple}", 0.30
         if precio < ema200 and 20 <= rsi <= 68:
             return True,f"[{symbol}] {estrategia_nombre} V61.2 SHORT SUAVE RSI{int(rsi)} <EMA200 ADX{adx:.0f} {reg_simple}", 0.85
         return False,f"[{symbol}] {estrategia_nombre} SUAVE RSI{int(rsi)} ADX{adx:.0f} espera V61.2 {reg_simple}", 0.30
@@ -892,6 +896,8 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
     except Exception as e: print(f"Error notificar_cierre: {e}")
                 
 # --- PARTE 2 V61.2 IDEA MADRE - SIN CANDADO GENERAL + SL SOLO NEGRA + ROTACION NEGRAS ---
+# FIX V61.2 PARTE 2 - LOBO:
+# FIX 3: REGIMEN POR MONEDA CON CONFIRMACION 2 VUELTAS. No caza en el primer parpadeo.
 INDICE_RONDA_DISTRIBUIDA = 0
 ESCALABLE_ESPERANDO_OK = False
 CANDIDATA_ESCALABLE = {"symbol": None, "profit": 0.0, "analisis": {}}
@@ -1004,8 +1010,6 @@ def es_short_real(estrategia):
 
 def detectar_BI_CEREBRO_DISTRIBUIDA(regimen):
     global INDICE_RONDA_DISTRIBUIDA, ESCALABLE_ESPERANDO_OK
-    # --- V61.2 SIN PAUSA GLOBAL ESCALABLE ---
-    # Esperar el OK de Telegram NO frena la caza. Sigue cazando mientras esperas.
     counts_global, _ = contar_posiciones_globales() if 'contar_posiciones_globales' in globals() else ({},0)
     total_real = contar_total_real_V614() if 'contar_total_real_V614' in globals() else 0
     monedas_ordenadas = []
@@ -1015,6 +1019,7 @@ def detectar_BI_CEREBRO_DISTRIBUIDA(regimen):
     candidatos = []
     for sym in monedas_ordenadas:
         if is_moneda_bloqueada(sym): continue
+        # FIX 3: reg_sym sale de ESTADO["regimenes"] que ya es el CONFIRMADO, no el parpadeo
         reg_sym = ESTADO.get("regimenes",{}).get(sym,"LINEAL").split()[0]
         if reg_sym == "BAJISTA": reg_sym = "BAJISTA_FUERTE"
         if reg_sym == "LINEAL_MUERTO": orden = ["MOJARRA", "MOJARRITA"]
@@ -1022,7 +1027,6 @@ def detectar_BI_CEREBRO_DISTRIBUIDA(regimen):
         elif reg_sym == "ALCISTA": orden = ["MOJARRA","PIRANA_BLANCA","RATITA_BLANCA","RATITA","RATA","LOBO"]
         elif reg_sym == "ALCISTA_FUERTE": orden = ["MOJARRA","PIRANA_BLANCA","RATITA_BLANCA","RATITA","RATA","LOBO","TIBURON"]
         elif reg_sym == "BAJISTA_SUAVE":
-            # V61.2 ROTACION: reparte entre las 3 negras, no siempre MOJARRA_NEGRA
             orden = ["MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","MOJARRITA_SUPERVIVENCIA"]
         elif reg_sym in ["BAJISTA_FUERTE","CRASH"]: orden = ["MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","RATA_NEGRA","LOBO_NEGRO","TIBURON_NEGRO","KRAKEN","MOJARRITA_SUPERVIVENCIA"]
         else: orden = ["MOJARRITA_SUPERVIVENCIA"]
@@ -1030,8 +1034,6 @@ def detectar_BI_CEREBRO_DISTRIBUIDA(regimen):
             if not candado(nombre, reg_sym, sym=sym): continue
             if nombre in ["MOJARRA","MOJARRITA","PIRANA_BLANCA","PIRANA","RATITA","RATITA_BLANCA","RATA","LOBO","TIBURON"]:
                 if es_bloqueo_long_total(sym): continue
-            # --- V61.2 CUPO: SOLO 8 POR MONEDA, SIN FRENO GENERAL ---
-            # puede_abrir_V614 ya viene de PARTE 1 con el fix
             ok_cupo, _mot_cupo = puede_abrir_V614(sym, nombre)
             if not ok_cupo: continue
             ok=False; motivo=""; wr=0
@@ -1098,7 +1100,7 @@ def guardar_datos():
     except: pass
 
 def cargar_datos():
-    global MONEDAS_ACTIVAS, POSICIONES_ABIERTAS, BANDAS_ACTIVAS, ESTADO_PIRANA, ESTADO_PIRANA_NEGRA, CANDIDATAS_CACHE, BANDAS_TIEMPO_FUERA, CONTADOR_TP_EXPANSION, TANQUE_BNB_USDT, KRAKEN_SL_COUNT, KRAKEN_BLOQUEO_HASTA, REG_ANT, CONTADOR_POR_REGIMEN, EVOLUCION_NIVEL, ESCAPE_BLOCK, ESCAPES_TIMELINE, PAUSA_GLOBAL_HASTA, BAJISTA_PROFUNDO_HASTA, BLOQUEO_LONG_TOTAL_HASTA, BAJISTA_PROFUNDO_POR_MONEDA, BLOQUEO_LONG_POR_MONEDA, EVOLUCION_NIVEL_NEGRA, CONTADOR_NEGRA_POR_REGIMEN, CONTADOR_SL_NEGRA_SEGUIDOS, ESCALABLE_ESPERANDO_OK, CANDIDATA_ESCALABLE, USUARIOS
+    global MONEDAS_ACTIVAS, POSICIONES_ABIERTAS, BANDAS_ACTIVAS, ESTADO_PIRANA, ESTADO_PIRANA_NEGRA, CANDIDATAS_CACHE, BANDAS_TIEMPO_FUERA, CONTADOR_TP_EXPANSION, TANQUE_BNB_USDT, KRAKEN_SL_COUNT, KRAKEN_BLOQUEO_HASTA, REG_ANT, REG_CONFIRMADO, REG_PENDIENTE, CONTADOR_POR_REGIMEN, EVOLUCION_NIVEL, ESCAPE_BLOCK, ESCAPES_TIMELINE, PAUSA_GLOBAL_HASTA, BAJISTA_PROFUNDO_HASTA, BLOQUEO_LONG_TOTAL_HASTA, BAJISTA_PROFUNDO_POR_MONEDA, BLOQUEO_LONG_POR_MONEDA, EVOLUCION_NIVEL_NEGRA, CONTADOR_NEGRA_POR_REGIMEN, CONTADOR_SL_NEGRA_SEGUIDOS, ESCALABLE_ESPERANDO_OK, CANDIDATA_ESCALABLE, USUARIOS
     try:
         for _sym_base in ["BTCUSDT","BNBUSDT","AVAXUSDT","XRPUSDT","MBLUSDT"]:
             if _sym_base not in MONEDAS_ACTIVAS:
@@ -1139,6 +1141,12 @@ def cargar_datos():
         ESCAPE_BLOCK = {}; ESCAPES_TIMELINE = []; PAUSA_GLOBAL_HASTA = 0; BAJISTA_PROFUNDO_HASTA = 0; BLOQUEO_LONG_TOTAL_HASTA = 0
         ESCALABLE_ESPERANDO_OK = False
         CANDIDATA_ESCALABLE = {"symbol": None, "profit": 0.0, "analisis": {}}
+        # FIX 3b: inicializar confirmacion por moneda
+        try:
+            REG_CONFIRMADO = {sym: "LINEAL_MUERTO" for sym in MONEDAS_ACTIVAS}
+            REG_PENDIENTE = {sym: "LINEAL_MUERTO" for sym in MONEDAS_ACTIVAS}
+        except:
+            REG_CONFIRMADO = {}; REG_PENDIENTE = {}
         if os.path.exists(CONTADOR_FILE):
             try:
                 with open(CONTADOR_FILE,"r") as f:
@@ -1200,6 +1208,10 @@ def inicializar_moneda_nueva_AUTO(sym):
         else: inf = precio * 0.97; sup = precio * 1.03
         BANDAS_ACTIVAS[sym] = {"entrada_tiburon": inf, "tope": sup, "tipo": "NORMAL", "activa": False, "origen_mov": f"V61.2 AUTO ATR{atr_pct:.2f}%", "creada_en": time.time()}
         REG_ANT[sym] = "LINEAL"
+        try:
+            REG_CONFIRMADO[sym] = "LINEAL"
+            REG_PENDIENTE[sym] = "LINEAL"
+        except: pass
         EVOLUCION_NIVEL[sym] = {"LINEAL": 1, "LINEAL_MUERTO": 1, "ALCISTA": 1, "ALCISTA_FUERTE": 1, "BAJISTA": 1, "BAJISTA_SUAVE": 1, "BAJISTA_FUERTE": 1, "CRASH": 1}
         CONTADOR_POR_REGIMEN[sym] = {}
         EVOLUCION_NIVEL_NEGRA[sym] = {"BAJISTA": 1, "BAJISTA_SUAVE": 1, "BAJISTA_FUERTE": 1, "CRASH": 1}
@@ -1300,6 +1312,7 @@ def fmt_precio(p):
         return f"${p:.2f}"
     except: return "$0.00"
 
+# ================= FIX 3 - MOTOR CON REGIMEN POR MONEDA CONFIRMADO =================
 def motor_v45():
     global CONTADOR_TP_EXPANSION, BTC_PRECIOS_15M, CONTADOR_SL_NEGRA_SEGUIDOS, INDICE_RONDA_DISTRIBUIDA
     print(f">>> MOTOR V61.2 IDEA MADRE {len(MONEDAS_ACTIVAS)}/{MAX_MONEDAS} - 8 POR MONEDA + RESCATE 0.5%->0.3%->0.2% + CORTE 24H + ESCALABLE 100 USD + NEGRAS $10 FIX")
@@ -1312,13 +1325,31 @@ def motor_v45():
                 if len(BTC_PRECIOS_15M)>20: BTC_PRECIOS_15M = BTC_PRECIOS_15M[-20:]
             for sym in list(MONEDAS_ACTIVAS):
                 reg, det = detectar_regimen_sym(sym)
+                reg_simple = reg.split()[0] if reg else "LINEAL_MUERTO"
                 reg_viejo = REG_ANT.get(sym, "")
-                if reg_viejo and reg_viejo != reg.split()[0]:
-                    cierre_market_cambio(sym, reg, reg_viejo)
-                reset_si_cambio_regimen(sym, reg)
-                ESTADO["regimenes"][sym] = f"{reg} {det}"
-                if sym=="BTCUSDT": ESTADO["btc"]=btc_price; ESTADO["regimen"]=reg
-                if sym=="BNBUSDT": ESTADO["bnb"]=get_precio_robusto(sym)
+                # FIX 3 - LOBO: REGIMEN POR MONEDA, CONFIRMADO 2 VUELTAS
+                # Si es la primera vez que vemos este regimen, queda PENDIENTE y NO caza.
+                # Solo cuando se repite 2da vuelta, se confirma y se actualiza ESTADO.
+                if REG_CONFIRMADO.get(sym) != reg_simple:
+                    if REG_PENDIENTE.get(sym) == reg_simple:
+                        REG_CONFIRMADO[sym] = reg_simple
+                        if reg_viejo and reg_viejo != reg_simple:
+                            cierre_market_cambio(sym, reg, reg_viejo)
+                        reset_si_cambio_regimen(sym, reg)
+                        ESTADO["regimenes"][sym] = f"{reg} {det}"
+                        if sym=="BTCUSDT": ESTADO["btc"]=btc_price; ESTADO["regimen"]=reg
+                        if sym=="BNBUSDT": ESTADO["bnb"]=get_precio_robusto(sym)
+                    else:
+                        REG_PENDIENTE[sym] = reg_simple
+                        print(f"[V61.2 REGIMEN PENDIENTE] {sym} quiere pasar a {reg_simple} - esperando 2da vuelta, sigo con {REG_CONFIRMADO.get(sym)}")
+                        if sym=="BTCUSDT": ESTADO["btc"]=btc_price
+                        if sym=="BNBUSDT": ESTADO["bnb"]=get_precio_robusto(sym)
+                        continue
+                else:
+                    REG_PENDIENTE[sym] = reg_simple
+                    ESTADO["regimenes"][sym] = f"{reg} {det}"
+                    if sym=="BTCUSDT": ESTADO["btc"]=btc_price; ESTADO["regimen"]=reg
+                    if sym=="BNBUSDT": ESTADO["bnb"]=get_precio_robusto(sym)
             gestionar_bandas_moviles()
             verificar_tanque_bnb()
             mandar_pensamiento_telegram()
@@ -1334,8 +1365,6 @@ def motor_v45():
                         es_short = es_short_real(pos.get("estrategia",""))
                         pnl_pct_actual = (precio_actual - pos["entrada"]) / pos["entrada"] * 100 if not es_short else (pos["entrada"] - precio_actual) / pos["entrada"] * 100
                         pos["profit_pct"] = pnl_pct_actual
-                        # V61.2: Blancas sin SL, Negra con SL -1.5%
-                        # MOJARRA_NEGRA YA NO ES INMORTAL, TIENE SL -1.5% PARA NO COMERSE 24H DE PERDIDA
                         es_mojarra_inmortal = pos.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]
                         es_rescate = pos.get("es_rescate", False)
                         try:
@@ -1343,7 +1372,6 @@ def motor_v45():
                             if dt_entry.tzinfo is None: dt_entry = dt_entry.replace(tzinfo=TZ)
                             horas_hold = (ahora_art() - dt_entry).total_seconds()/3600
                         except: horas_hold = 0
-                        # --- V61.2 CORTE 24H ---
                         reg_actual_corte = ESTADO.get("regimenes",{}).get(pos["symbol"],"").split()[0]
                         limite_corte = CORTE_HORAS_CRASH_V614 if reg_actual_corte == "CRASH" else CORTE_HORAS_V614
                         es_vieja_350 = pos.get("usdt",0) >= 100
@@ -1367,7 +1395,6 @@ def motor_v45():
                         if sl_val is None:
                             sl_val = ESTRATEGIAS_V45.get(pos.get("estrategia",""), {}).get("sl_neto", -3.0)
                             pos["sl"] = sl_val
-                        # V61.2: Forzar SL -1.5% para MOJARRA_NEGRA aunque venga de otro lado
                         if pos.get("estrategia") == "MOJARRA_NEGRA":
                             sl_val = -1.5
                             pos["sl"] = -1.5
@@ -1412,7 +1439,6 @@ def motor_v45():
                 if not u.get("prendido", False): continue
                 ok,motivo,symbol_elegido,estrategia_elegida,fuerza = detectar_BI_CEREBRO_DISTRIBUIDA(ESTADO.get("regimen","LINEAL"))
                 if ok and estrategia_elegida:
-                    # --- V61.2 DOBLE CHEQUEO CUPO - SOLO 8 POR MONEDA ---
                     ok_cupo2, motivo_cupo2 = puede_abrir_V614(symbol_elegido, estrategia_elegida)
                     if not ok_cupo2:
                         print(f"[V61.2 CUPO] {motivo_cupo2} - no abre, pasa a siguiente")
@@ -1435,7 +1461,6 @@ def motor_v45():
                     if exito:
                         ULTIMO_TRADE[f"{symbol_elegido}_{estrategia_elegida}"]=time.time()
                         pos = {"symbol": symbol_elegido, "estrategia": estrategia_elegida, "entrada": precio, "tp": tp_final, "sl": ESTRATEGIAS_V45[estrategia_elegida]["sl_neto"], "usdt": usdt_a_usar, "hora": ahora_art().isoformat(), "max_pnl": 0.0, "max_precio": precio, "es_rescate": False, "tp_original": tp_final, "dt_rescate": time.time(), "timestamp": time.time(), "simulado": bool(es_simulado)}
-                        # V61.2: Asegurar SL -1.5% en la posicion nueva si es NEGRA
                         if estrategia_elegida == "MOJARRA_NEGRA":
                             pos["sl"] = -1.5
                         POSICIONES_ABIERTAS[user_id].append(pos)
@@ -1736,6 +1761,8 @@ if True:
     for sym in MONEDAS_ACTIVAS:
         ESTADO["regimenes"].setdefault(sym, "LINEAL_MUERTO Inicializado V61.2 IDEA MADRE 8 POR MONEDA SIN FALSO")
         REG_ANT.setdefault(sym, "LINEAL_MUERTO")
+        REG_CONFIRMADO.setdefault(sym, "LINEAL_MUERTO")
+        REG_PENDIENTE.setdefault(sym, "LINEAL_MUERTO")
     t = threading.Thread(target=motor_v45, daemon=False); t.start()
     threading.Thread(target=lambda: app.run(host='0.0.0.0', port=int(os.getenv('PORT', 10000)), debug=False, use_reloader=False), daemon=False).start()
     print("V61.2 IDEA MADRE - LISTO PARA REAL - SIN FALSO + TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H + RANGOS DESDE-HASTA + ESCALABLE 100 USD + NEGRAS $10 SL -1.5%")
