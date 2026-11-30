@@ -49,6 +49,27 @@ TP_FIJO_KRAKEN = 3.0
 
 # --- V61.2 CUPO POR MONEDA - SOLO MOJARRAS ---
 MAX_MOJARRAS_POR_MONEDA_V612 = 8
+# --- FIX TOPE POR BESTIA POR MONEDA - SOLO ESTO SE AGREGO ---
+TOPES_POR_BESTIA_V612 = {
+    "MOJARRA": 8,
+    "MOJARRITA": 8,
+    "MOJARRA_NEGRA": 8,
+    "PIRANA_BLANCA": 8,
+    "PIRANA": 8,
+    "PIRANA_NEGRA": 8,
+    "PIRAÑA_NEGRA": 8,
+    "RATITA": 6,
+    "RATITA_BLANCA": 6,
+    "RATITA_NEGRA": 6,
+    "RATA": 4,
+    "RATA_NEGRA": 4,
+    "LOBO": 3,
+    "LOBO_NEGRO": 3,
+    "TIBURON": 2,
+    "TIBURON_NEGRO": 2,
+    "KRAKEN": 1,
+    "MOJARRITA_SUPERVIVENCIA": 6,
+}
 CORTE_HORAS_V614 = 24
 CORTE_HORAS_CRASH_V614 = 36
 TP_RESCATE_PISO_V614 = 0.2
@@ -256,18 +277,23 @@ def contar_total_real_V614():
     except: pass
     return total
 
+# --- FIX TOPE POR BESTIA - SOLO ESTA FUNCION SE REEMPLAZO ---
 def puede_abrir_V614(sym, estrategia):
-    if estrategia not in ["MOJARRA","MOJARRITA","MOJARRA_NEGRA","MOJARRITA_SUPERVIVENCIA"]:
-        return True, "OK MADRE APARTE"
+    if estrategia == "PIRAÑA_NEGRA":
+        estrategia = "PIRANA_NEGRA"
     count_sym = 0
     try:
         for uid in POSICIONES_ABIERTAS:
             for p in POSICIONES_ABIERTAS[uid]:
-                if p.get("symbol") == sym and p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRA_NEGRA","MOJARRITA_SUPERVIVENCIA"]:
+                est_p = p.get("estrategia")
+                if est_p == "PIRAÑA_NEGRA":
+                    est_p = "PIRANA_NEGRA"
+                if p.get("symbol") == sym and est_p == estrategia:
                     count_sym += 1
     except: pass
-    if count_sym >= MAX_MOJARRAS_POR_MONEDA_V612:
-        return False, f"8/8 MOJARRAS EN {sym} - ESPERA QUE CIERRE UNA"
+    tope = TOPES_POR_BESTIA_V612.get(estrategia, 8)
+    if count_sym >= tope:
+        return False, f"{count_sym}/{tope} {estrategia} EN {sym} - TOPE, ESPERA QUE CIERRE UNA"
     return True, "OK"
 
 def contar_inmortal_40():
@@ -1039,7 +1065,7 @@ def detectar_BI_CEREBRO_DISTRIBUIDA(regimen):
         elif reg_sym == "ALCISTA": orden = ["MOJARRA","PIRANA_BLANCA","RATITA_BLANCA","RATITA","RATA","LOBO"]
         elif reg_sym == "ALCISTA_FUERTE": orden = ["MOJARRA","PIRANA_BLANCA","RATITA_BLANCA","RATITA","RATA","LOBO","TIBURON"]
         elif reg_sym == "BAJISTA_SUAVE":
-            orden = ["MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","MOJARRITA_SUPERVIVENCIA"]
+            orden = ["MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","MOJARRITA_SUPERVIVENCIA"]
         elif reg_sym in ["BAJISTA_FUERTE","CRASH"]: orden = ["MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","RATA_NEGRA","LOBO_NEGRO","TIBURON_NEGRO","KRAKEN","MOJARRITA_SUPERVIVENCIA"]
         else: orden = ["MOJARRITA_SUPERVIVENCIA"]
         for nombre in orden:
