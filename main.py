@@ -7,6 +7,8 @@
 # FIX 2: SHORT en BAJISTA_SUAVE exige ADX>=15. Sin fuerza no hay SHORT.
 # FIX 3: REG_CONFIRMADO / REG_PENDIENTE para confirmacion 2 vueltas en Parte 2.
 # FIX 4 V61.2 RANGOS NEGRAS ESCALABLE: detectar_SHORT_sym y LOBO_NEGRO leen RANGOS_DESDE_HASTA de arriba, no 20-68 / 30-70 fijo.
+# FIXES FIJADOS CON LOBO: SOLO BTC Y BNB / CUPO 4+4 TECHO 8 POR MONEDA / BAJISTA_SUAVE REORDENADO ANTES DEL BAJISTA_FUERTE GENERICO
+# RATA_NEGRA 65-70 / SL TODAS LAS NEGRAS -1.5% / COMPOUND MOJARRA $10 A $20 A LOS $100 DE PROFIT / PROXY SOLO POR VARIABLE DE ENTORNO
 import os, json, threading, time, requests, math
 from datetime import datetime
 from flask import Flask, render_template_string, jsonify, request
@@ -35,8 +37,8 @@ BINANCE_API_SECRET = clean_key(os.getenv("BINANCE_API_SECRET") or os.getenv("BIN
 IS_TESTNET = (os.getenv("BINANCE_TESTNET", "False") or "False").lower().strip() == "true"
 WEB_URL = os.getenv("WEB_URL", "https://bot-v22.onrender.com").strip().rstrip("/")
 
-# --- V61.2: 5 MONEDAS FIJAS, MBL INCLUIDA ---
-MONEDAS_ACTIVAS = ["BTCUSDT", "BNBUSDT", "AVAXUSDT", "XRPUSDT", "MBLUSDT"]
+# --- FIX: SOLO BTC Y BNB PARA ARRANCAR ---
+MONEDAS_ACTIVAS = ["BTCUSDT", "BNBUSDT"]
 TP_BASE_V594 = 0.5
 TP_RESCATE_V594 = 0.3
 HORAS_RESCATE_V594 = 12
@@ -49,18 +51,18 @@ TP_FIJO_KRAKEN = 3.0
 
 # --- V61.2 CUPO POR MONEDA - SOLO MOJARRAS ---
 MAX_MOJARRAS_POR_MONEDA_V612 = 8
-# --- FIX TOPE POR BESTIA POR MONEDA - SOLO ESTO SE AGREGO ---
+# --- FIX CUPO 4+4 CON TECHO DE 8 POR MONEDA ---
 TOPES_POR_BESTIA_V612 = {
-    "MOJARRA": 8,
-    "MOJARRITA": 8,
-    "MOJARRA_NEGRA": 8,
-    "PIRANA_BLANCA": 8,
-    "PIRANA": 8,
-    "PIRANA_NEGRA": 8,
-    "PIRAÑA_NEGRA": 8,
-    "RATITA": 6,
-    "RATITA_BLANCA": 6,
-    "RATITA_NEGRA": 6,
+    "MOJARRA": 4,
+    "MOJARRITA": 4,
+    "MOJARRA_NEGRA": 4,
+    "PIRANA_BLANCA": 4,
+    "PIRANA": 4,
+    "PIRANA_NEGRA": 4,
+    "PIRAÑA_NEGRA": 4,
+    "RATITA": 4,
+    "RATITA_BLANCA": 4,
+    "RATITA_NEGRA": 4,
     "RATA": 4,
     "RATA_NEGRA": 4,
     "LOBO": 3,
@@ -68,7 +70,7 @@ TOPES_POR_BESTIA_V612 = {
     "TIBURON": 2,
     "TIBURON_NEGRO": 2,
     "KRAKEN": 1,
-    "MOJARRITA_SUPERVIVENCIA": 6,
+    "MOJARRITA_SUPERVIVENCIA": 4,
 }
 CORTE_HORAS_V614 = 24
 CORTE_HORAS_CRASH_V614 = 36
@@ -172,13 +174,13 @@ ESTRATEGIAS_V45 = {
     "RATA": {"tf": "5m", "desc": "Madre RATA 0.8% FIJO LONG V61.2 DESDE 22 HASTA 30","rango_tp": (0.8, 0.8), "sl_neto": -3.0, "max_dia": 30,"cooldown": 180, "cooldown_rec": 180,"mercado_ideal": "LINEAL", "tp_fijo_banda": 0.8},
     "LOBO": {"tf": "1h", "desc": "Madre LOBO 1.2% FIJO LONG V61.2 DESDE 48 HASTA 62","rango_tp": (1.2, 1.2), "sl_neto": -5.0, "max_dia": 100,"cooldown": 300, "cooldown_rec": 300,"mercado_ideal": "ALCISTA", "tp_fijo_banda": 1.2},
     "TIBURON": {"tf": "1d", "desc": "Madre TIBURON 5-10% FIJO LONG V61.2 DESDE 60 HASTA 80","rango_tp": (5.0, 10.0), "sl_neto": -8.0, "max_dia": 2,"cooldown": 14400, "cooldown_rec": 14400,"mercado_ideal": "ALCISTA_FUERTE"},
-    "TIBURON_NEGRO": {"tf": "1d", "desc": "TIBURON NEGRO 5-10% FIJO SHORT V61.2 DESDE 75 HASTA 90","rango_tp": (5.0, 10.0), "sl_neto": -8.0, "max_dia": 2,"cooldown": 14400, "cooldown_rec": 14400,"mercado_ideal": "CRASH"},
+    "TIBURON_NEGRO": {"tf": "1d", "desc": "TIBURON NEGRO 5-10% FIJO SHORT V61.2 DESDE 75 HASTA 90","rango_tp": (5.0, 10.0), "sl_neto": -1.5, "max_dia": 2,"cooldown": 14400, "cooldown_rec": 14400,"mercado_ideal": "CRASH"},
     "KRAKEN": {"tf": "1h", "desc": "Madre KRAKEN 3% FIJO LONG REBOTE V61.2 DESDE 20 HASTA 32","rango_tp": (3.0, 3.0), "sl_neto": -8.0, "max_dia": 2,"cooldown": 3600, "cooldown_rec": 3600,"mercado_ideal": "CRASH"},
     "MOJARRA_NEGRA": {"tf": "5m", "desc": "MOJARRA NEGRA 0.3-0.5% SHORT V61.2 DESDE 52 HASTA 68","rango_tp": (0.3, 0.5), "sl_neto": -1.5, "max_dia": 200,"cooldown": 60, "cooldown_rec": 60,"mercado_ideal": "BAJISTA_SUAVE", "tp_fijo_banda": 0.3},
-    "PIRANA_NEGRA": {"tf": "5m", "desc": "PIRANA NEGRA 0.8% FIJO SHORT V61.2 DESDE 53 HASTA 68","rango_tp": (0.8, 0.8), "sl_neto": -3.5, "max_dia": 100,"cooldown": 600, "cooldown_rec": 600,"mercado_ideal": "BAJISTA_SUAVE", "tp_fijo_banda": 0.8},
-    "RATA_NEGRA": {"tf": "5m", "desc": "RATA NEGRA 0.8% FIJO SHORT V61.2 DESDE 70 HASTA 85","rango_tp": (0.8, 0.8), "sl_neto": -4.0, "max_dia": 100,"cooldown": 180, "cooldown_rec": 180,"mercado_ideal": "BAJISTA_FUERTE", "tp_fijo_banda": 0.8},
-    "RATITA_NEGRA": {"tf": "5m", "desc": "RATITA NEGRA 0.8% FIJO SHORT V61.2 DESDE 63 HASTA 67","rango_tp": (0.8, 0.8), "sl_neto": -4.0, "max_dia": 100,"cooldown": 180, "cooldown_rec": 180,"mercado_ideal": "BAJISTA_SUAVE", "tp_fijo_banda": 0.8},
-    "LOBO_NEGRO": {"tf": "1h", "desc": "LOBO NEGRO 1.2% FIJO SHORT V61.2 DESDE 70 HASTA 85","rango_tp": (1.2, 1.2), "sl_neto": -8.0, "max_dia": 100,"cooldown": 300, "cooldown_rec": 300,"mercado_ideal": "BAJISTA_FUERTE", "tp_fijo_banda": 1.2},
+    "PIRANA_NEGRA": {"tf": "5m", "desc": "PIRANA NEGRA 0.8% FIJO SHORT V61.2 DESDE 53 HASTA 68","rango_tp": (0.8, 0.8), "sl_neto": -1.5, "max_dia": 100,"cooldown": 600, "cooldown_rec": 600,"mercado_ideal": "BAJISTA_SUAVE", "tp_fijo_banda": 0.8},
+    "RATA_NEGRA": {"tf": "5m", "desc": "RATA NEGRA 0.8% FIJO SHORT V61.2 DESDE 65 HASTA 70","rango_tp": (0.8, 0.8), "sl_neto": -1.5, "max_dia": 100,"cooldown": 180, "cooldown_rec": 180,"mercado_ideal": "BAJISTA_FUERTE", "tp_fijo_banda": 0.8},
+    "RATITA_NEGRA": {"tf": "5m", "desc": "RATITA NEGRA 0.8% FIJO SHORT V61.2 DESDE 63 HASTA 67","rango_tp": (0.8, 0.8), "sl_neto": -1.5, "max_dia": 100,"cooldown": 180, "cooldown_rec": 180,"mercado_ideal": "BAJISTA_SUAVE", "tp_fijo_banda": 0.8},
+    "LOBO_NEGRO": {"tf": "1h", "desc": "LOBO NEGRO 1.2% FIJO SHORT V61.2 DESDE 70 HASTA 85","rango_tp": (1.2, 1.2), "sl_neto": -1.5, "max_dia": 100,"cooldown": 300, "cooldown_rec": 300,"mercado_ideal": "BAJISTA_FUERTE", "tp_fijo_banda": 1.2},
 }
 ESTRATEGIAS_V45["PIRANA"] = ESTRATEGIAS_V45["PIRANA_BLANCA"]
 ESTRATEGIAS_V45["PIRAÑA_NEGRA"] = ESTRATEGIAS_V45["PIRANA_NEGRA"]
@@ -198,7 +200,7 @@ RANGOS_DESDE_HASTA = {
     "MOJARRA_NEGRA": (52, 68),
     "PIRANA_NEGRA": (53, 68),
     "RATITA_NEGRA": (63, 67),
-    "RATA_NEGRA": (70, 85),
+    "RATA_NEGRA": (65, 70),
     "LOBO_NEGRO": (70, 85),
     "TIBURON_NEGRO": (75, 90),
     "KRAKEN": (20, 32),
@@ -264,8 +266,7 @@ def es_rango_exclusivo_FIX(sym, precio_nuevo): return True
 def get_usdt_compound_mojarra(balance_actual):
     try:
         profit = max(0.0, balance_actual - 10000.0)
-        extra = int(profit // 15)
-        return min(20.0, 10.0 + extra)
+        return 20.0 if profit >= 100.0 else 10.0
     except: return 10.0
 
 def contar_total_real_V614():
@@ -277,23 +278,29 @@ def contar_total_real_V614():
     except: pass
     return total
 
-# --- FIX TOPE POR BESTIA - SOLO ESTA FUNCION SE REEMPLAZO ---
+# --- FIX CUPO 4+4 CON TECHO DE 8 POR MONEDA ---
 def puede_abrir_V614(sym, estrategia):
     if estrategia == "PIRAÑA_NEGRA":
         estrategia = "PIRANA_NEGRA"
     count_sym = 0
+    count_bestia = 0
     try:
         for uid in POSICIONES_ABIERTAS:
             for p in POSICIONES_ABIERTAS[uid]:
+                if p.get("symbol") != sym:
+                    continue
+                count_sym += 1
                 est_p = p.get("estrategia")
                 if est_p == "PIRAÑA_NEGRA":
                     est_p = "PIRANA_NEGRA"
-                if p.get("symbol") == sym and est_p == estrategia:
-                    count_sym += 1
+                if est_p == estrategia:
+                    count_bestia += 1
     except: pass
-    tope = TOPES_POR_BESTIA_V612.get(estrategia, 8)
-    if count_sym >= tope:
-        return False, f"{count_sym}/{tope} {estrategia} EN {sym} - TOPE, ESPERA QUE CIERRE UNA"
+    if count_sym >= MAX_MOJARRAS_POR_MONEDA_V612:
+        return False, f"{count_sym}/8 EN {sym} - TECHO POR MONEDA, ESPERA QUE CIERRE UNA"
+    tope = TOPES_POR_BESTIA_V612.get(estrategia, 4)
+    if count_bestia >= tope:
+        return False, f"{count_bestia}/{tope} {estrategia} EN {sym} - TOPE, ESPERA QUE CIERRE UNA"
     return True, "OK"
 
 def contar_inmortal_40():
@@ -483,9 +490,9 @@ def mercado_esta_rojo(sym=None):
         if rs in ("BAJISTA","BAJISTA_SUAVE","BAJISTA_FUERTE","CRASH"): return True, f"{s} {reg}"
     return False, ""
 
+# --- FIX: PROXY SOLO POR VARIABLE DE ENTORNO, SIN CREDENCIALES EN EL CODIGO ---
 PROXY_LIST_RAW = os.getenv("PROXY_LIST") or os.getenv("PROXY_URL") or os.getenv("HTTPS_PROXY") or ""
 RAW_SPLIT = [clean_key(c) for c in PROXY_LIST_RAW.split(",") if clean_key(c)]
-if not RAW_SPLIT: RAW_SPLIT = ["http://ufssgczi:aus6m0vuweru@31.58.9.4:6077","http://ufssgczi:aus6m0vuweru@31.59.20.176:6754"]
 def probar_proxy(proxy_url):
     try:
         if not proxy_url.startswith("http"): proxy_url = "http://" + proxy_url
@@ -716,7 +723,7 @@ def get_umbral_adaptativo(regimen):
     elif reg == "LINEAL": return {"rsi_kraken": max(20, 29.0 + ajuste), "rsi_pirana": 38, "rsi_pirana_negra": 28, "vsa_kraken_base": 1.3, "adx_tiburon": 22}
     else: return {"rsi_kraken": max(18, 27.5 + ajuste), "rsi_pirana": 30, "rsi_pirana_negra": 28, "vsa_kraken_base": 1.6, "adx_tiburon": 20}
 
-# ================= FIX 1 - REGIMEN POR MONEDA, LINEAL_MUERTO PRIMERO =================
+# ================= FIX 1 - REGIMEN POR MONEDA, LINEAL_MUERTO PRIMERO + BAJISTA_SUAVE REORDENADO =================
 def detectar_regimen_sym(symbol):
     try:
         cambio24 = get_cambio_24h(symbol)
@@ -743,21 +750,21 @@ def detectar_regimen_sym(symbol):
             return "LINEAL_MUERTO", f"LINEAL_MUERTO V61.2 MUERTO ADX{adx_1h:.0f} ATR{atr_pct:.2f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['LINEAL_MUERTO']}"
         if rent_14d < -0.12 and precio < ema200 and adx_1h >= 18:
             return "CRASH", f"CRASH V61.2 ADX{adx_1h:.0f} {rent_14d*100:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['CRASH']}"
-        if precio < ema200 and adx_1h >= 12:
-            return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 EMA200 ADX{adx_1h:.0f} {rent_14d*100:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
         if cambio24 <= -5.0 and adx_1h >= 30:
             return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 -5% 24H ADX{adx_1h:.0f} {cambio24:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
         if cambio_1h <= -2.0 and adx_1h >= 30:
             return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 -2% 1H ADX{adx_1h:.0f} {cambio_1h:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
         if cambio24 <= -8.0:
             return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 -8% 24H {cambio24:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
-        # V61.2 ANTICIPADO + FIX 1: ahora exige ADX>=12, si no es MUERTO
+        # FIX REORDENADO: BAJISTA_SUAVE ANTES DEL BAJISTA_FUERTE GENERICO, SI NO NUNCA SE EJECUTA
         if precio < ema200 and adx_1h >= 12 and rsi_1h < 50 and cambio24 <= -0.3:
             return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 ANTICIPADO <EMA200 {cambio24:.1f}% RSI{int(rsi_1h)} ADX{adx_1h:.0f} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
         if precio < ema200 and adx_1h >= 12 and cambio24 <= -1.0:
             return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 <EMA200 {cambio24:.1f}% RSI{int(rsi_1h)} ADX{adx_1h:.0f} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
         if precio < ema200 and adx_1h >= 12 and cambio24 <= -0.5 and rsi_1h < 50:
             return "BAJISTA_SUAVE", f"BAJISTA_SUAVE V61.2 <EMA200 {cambio24:.1f}% RSI{int(rsi_1h)} ADX{adx_1h:.0f} | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_SUAVE']}"
+        if precio < ema200 and adx_1h >= 12:
+            return "BAJISTA_FUERTE", f"BAJISTA_FUERTE V61.2 EMA200 ADX{adx_1h:.0f} {rent_14d*100:.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['BAJISTA_FUERTE']}"
         # FIX 1: BORRADA la regla vieja "ADX 8-12 -> BAJISTA_SUAVE". Eso era el bug.
         if precio > ema200 and precio > ema50 and adx_1h >= 18 and rent_14d > 0.04 and rsi_1h >= 45:
             return "ALCISTA_FUERTE", f"FUERTE V61.2 ADX{adx_1h:.0f} {rent_14d*100:+.1f}% | ESTRATEGIA: {MAPA_ESTRATEGIA['ALCISTA_FUERTE']}"
@@ -936,6 +943,7 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
 # --- PARTE 2 V61.2 IDEA MADRE - SIN CANDADO GENERAL + SL SOLO NEGRA + ROTACION NEGRAS ---
 # FIX V61.2 PARTE 2 - LOBO:
 # FIX 3: REGIMEN POR MONEDA CON CONFIRMACION 2 VUELTAS. No caza en el primer parpadeo.
+# FIXES FIJADOS CON LOBO: SOLO BTC Y BNB AL ARRANCAR / SL -1.5% TODAS LAS NEGRAS / CUPO 4+4 TECHO 8 POR MONEDA
 INDICE_RONDA_DISTRIBUIDA = 0
 ESCALABLE_ESPERANDO_OK = False
 CANDIDATA_ESCALABLE = {"symbol": None, "profit": 0.0, "analisis": {}}
@@ -1140,7 +1148,8 @@ def guardar_datos():
 def cargar_datos():
     global MONEDAS_ACTIVAS, POSICIONES_ABIERTAS, BANDAS_ACTIVAS, ESTADO_PIRANA, ESTADO_PIRANA_NEGRA, CANDIDATAS_CACHE, BANDAS_TIEMPO_FUERA, CONTADOR_TP_EXPANSION, TANQUE_BNB_USDT, KRAKEN_SL_COUNT, KRAKEN_BLOQUEO_HASTA, REG_ANT, REG_CONFIRMADO, REG_PENDIENTE, CONTADOR_POR_REGIMEN, EVOLUCION_NIVEL, ESCAPE_BLOCK, ESCAPES_TIMELINE, PAUSA_GLOBAL_HASTA, BAJISTA_PROFUNDO_HASTA, BLOQUEO_LONG_TOTAL_HASTA, BAJISTA_PROFUNDO_POR_MONEDA, BLOQUEO_LONG_POR_MONEDA, EVOLUCION_NIVEL_NEGRA, CONTADOR_NEGRA_POR_REGIMEN, CONTADOR_SL_NEGRA_SEGUIDOS, ESCALABLE_ESPERANDO_OK, CANDIDATA_ESCALABLE, USUARIOS
     try:
-        for _sym_base in ["BTCUSDT","BNBUSDT","AVAXUSDT","XRPUSDT","MBLUSDT"]:
+        # FIX: SOLO BTC Y BNB PARA ARRANCAR
+        for _sym_base in ["BTCUSDT","BNBUSDT"]:
             if _sym_base not in MONEDAS_ACTIVAS:
                 MONEDAS_ACTIVAS.append(_sym_base)
         for fp in [BANDA_FILE]:
@@ -1194,6 +1203,8 @@ def cargar_datos():
                     CANDIDATA_ESCALABLE = data.get("escalable", CANDIDATA_ESCALABLE)
                     _monedas_guardadas = data.get("monedas", [])
                     for _s in _monedas_guardadas:
+                        # FIX: no resucitar AVAX/XRP/MBL de una corrida vieja
+                        if _s in ["AVAXUSDT","XRPUSDT","MBLUSDT"]: continue
                         if _s not in MONEDAS_ACTIVAS and len(MONEDAS_ACTIVAS) < MAX_MONEDAS:
                             MONEDAS_ACTIVAS.append(_s)
             except: pass
@@ -1433,7 +1444,8 @@ def motor_v45():
                         if sl_val is None:
                             sl_val = ESTRATEGIAS_V45.get(pos.get("estrategia",""), {}).get("sl_neto", -3.0)
                             pos["sl"] = sl_val
-                        if pos.get("estrategia") == "MOJARRA_NEGRA":
+                        # FIX: SL -1.5% TODAS LAS NEGRAS, NO SOLO MOJARRA_NEGRA
+                        if pos.get("estrategia") in NEGRAS and pos.get("estrategia") != "KRAKEN":
                             sl_val = -1.5
                             pos["sl"] = -1.5
                         sl_price = pos["entrada"] * (1 + sl_val/100) if not es_short else pos["entrada"] * (1 - sl_val/100)
@@ -1499,7 +1511,8 @@ def motor_v45():
                     if exito:
                         ULTIMO_TRADE[f"{symbol_elegido}_{estrategia_elegida}"]=time.time()
                         pos = {"symbol": symbol_elegido, "estrategia": estrategia_elegida, "entrada": precio, "tp": tp_final, "sl": ESTRATEGIAS_V45[estrategia_elegida]["sl_neto"], "usdt": usdt_a_usar, "hora": ahora_art().isoformat(), "max_pnl": 0.0, "max_precio": precio, "es_rescate": False, "tp_original": tp_final, "dt_rescate": time.time(), "timestamp": time.time(), "simulado": bool(es_simulado)}
-                        if estrategia_elegida == "MOJARRA_NEGRA":
+                        # FIX: SL -1.5% TODAS LAS NEGRAS AL ABRIR
+                        if estrategia_elegida in NEGRAS and estrategia_elegida != "KRAKEN":
                             pos["sl"] = -1.5
                         POSICIONES_ABIERTAS[user_id].append(pos)
                         reg_simple = ESTADO.get("regimenes",{}).get(symbol_elegido,"LINEAL").split()[0]
@@ -1558,10 +1571,10 @@ def balance(m):
         total_acum = total - u.get("capital_inicial",10000)
         count_vieja = sum(1 for p in posiciones if p.get("usdt",0) >= 100)
         count_nueva = len(posiciones) - count_vieja
-        if count_vieja>0 and count_nueva>0: en_juego_txt = f"{len(posiciones)} ordenes ({count_vieja}x$350 viejas + {count_nueva}x$10 nuevas)"
+        if count_vieja>0 and count_nueva>0: en_juego_txt = f"{len(posiciones)} ordenes ({count_vieja}x$350 viejas + {count_nueva} nuevas $10->$20)"
         elif count_vieja>0: en_juego_txt = f"{len(posiciones)} x $350 (viejas hasta TP)"
-        else: en_juego_txt = f"{len(posiciones)} x $10 (V61.2 IDEA MADRE 8 POR MONEDA NEGRAS $10)"
-        msg = f"🐺 V61.2 IDEA MADRE FINAL {len(posiciones)} ABIERTAS\n━━━━━━━━━━━━━━\n📊 REGIMENES:\n{regs_txt}\n💰 BALANCE:\nTotal: ${total:.2f}\nHoy: ${u.get('neto_hoy',0):+.2f} ({u.get('ganadas',0)} devoradas)\nAcumulado: ${total_acum:+.2f}\nEn Juego: ${en_juego:.0f} ({en_juego_txt})\nDisponible: ${disponible:.2f}\n\n🎯 V61.2: 8 POR MONEDA | TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H | LOBO 1.2% FIJO | COMPOUND MOJARRA $10->$20 | NEGRAS $10 SL -1.5% | RANGOS DESDE-HASTA | ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f}\n{WEB_URL}"
+        else: en_juego_txt = f"{len(posiciones)} nuevas $10->$20 (V61.2 IDEA MADRE 4+4 TECHO 8 POR MONEDA NEGRAS SL -1.5%)"
+        msg = f"🐺 V61.2 IDEA MADRE FINAL {len(posiciones)} ABIERTAS\n━━━━━━━━━━━━━━\n📊 REGIMENES:\n{regs_txt}\n💰 BALANCE:\nTotal: ${total:.2f}\nHoy: ${u.get('neto_hoy',0):+.2f} ({u.get('ganadas',0)} devoradas)\nAcumulado: ${total_acum:+.2f}\nEn Juego: ${en_juego:.0f} ({en_juego_txt})\nDisponible: ${disponible:.2f}\n\n🎯 V61.2: 4+4 TECHO 8 POR MONEDA | TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H | LOBO 1.2% FIJO | COMPOUND MOJARRA $10->$20 A LOS $100 | NEGRAS SL -1.5% | RATA_NEGRA 65-70 | RANGOS DESDE-HASTA | ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f}\n{WEB_URL}"
         bot.send_message(m.chat.id, msg, reply_markup=get_menu())
     except Exception as e: print(f"BALANCE ERROR: {e}")
 
@@ -1606,7 +1619,7 @@ def ordenes(m):
                 if p.get("estrategia") in ["LOBO","TIBURON"] and not es_rescate: tag += " FIJO"
                 msg += f"{i}. {sym} {p.get('estrategia')} {fmt_precio(entrada)} -> {fmt_precio(tp_precio)} | +{tp_pct:.1f}% | ${usdt:.0f} {tag} | {hace}\n"
             except: continue
-        msg += f"\nEn Juego Total: ${total_juego:.0f} | 8 POR MONEDA V61.2 IDEA MADRE"
+        msg += f"\nEn Juego Total: ${total_juego:.0f} | 4+4 TECHO 8 POR MONEDA V61.2 IDEA MADRE"
         bot.send_message(m.chat.id, msg, reply_markup=get_menu())
     except Exception as e: print(f"ORDENES ERROR: {e}")
 
@@ -1628,7 +1641,7 @@ def historial(m):
 @bot.message_handler(func=lambda m: m.text=="PRENDER")
 def prender(m):
     u=get_user_data(m.chat.id); u["prendido"]=True; guardar_datos()
-    bot.send_message(m.chat.id,f"MANADA PRENDIDA V61.2 IDEA MADRE FINAL 8 POR MONEDA\nSIN FALSO 0.40% - TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H LOBO 1.2% FIJO TIBURON 5-10% FIJO\n01 MOJARRA 52/58/65 DESDE 52 HASTA 68 + MOJARRITA 5-28 DESDE 3 HASTA 28 $10->$20 COMPOUND x5 + x5 = 8 POR MONEDA\nNEGRAS $10 COMPOUND - MOJARRA_NEGRA 0.5%->12H 0.3%->18H 0.2% SL -1.5% - PIRANA/RATITA/RATA_NEGRA 0.8% FIJO\nBAJISTA_SUAVE -> BAJISTA_FUERTE -> CRASH\nESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f} -> ANALIZA RENTABLES -> OK TELEGRAM (SIN PAUSA, SIGUE CAZANDO)",reply_markup=get_menu())
+    bot.send_message(m.chat.id,f"MANADA PRENDIDA V61.2 IDEA MADRE FINAL 4+4 TECHO 8 POR MONEDA\nSIN FALSO 0.40% - TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H LOBO 1.2% FIJO TIBURON 5-10% FIJO\n01 MOJARRA 52/58/65 DESDE 52 HASTA 68 + MOJARRITA 5-28 DESDE 3 HASTA 28 $10->$20 COMPOUND A LOS $100 4+4 = TECHO 8 POR MONEDA\nNEGRAS $10->$20 COMPOUND - MOJARRA_NEGRA 0.5%->12H 0.3%->18H 0.2% - PIRANA/RATITA/RATA_NEGRA 65-70 0.8% FIJO - SL TODAS LAS NEGRAS -1.5%\nBAJISTA_SUAVE -> BAJISTA_FUERTE -> CRASH\nESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f} -> ANALIZA RENTABLES -> OK TELEGRAM (SIN PAUSA, SIGUE CAZANDO)",reply_markup=get_menu())
 
 @bot.message_handler(func=lambda m: m.text=="EVOLUCIONAR")
 def evolucionar(m):
@@ -1745,12 +1758,12 @@ def info_sym(sym):
         madre = banda.get("tipo","NORMAL")
         ema_txt = "9>20" if vol_txt>0 else "9<20"
         if reg == "LINEAL_MUERTO":
-            if rsi_real <= 28: mejor_estrat = f"01 LINEAL_MUERTO - MOJARRITA {int(rsi_real)} 5-28 DESDE 3 HASTA 28 TP0.5%->12H 0.3%->18H 0.2% V61.2 x1 $10->$20 8 POR MONEDA"
-            else: mejor_estrat = f"01 LINEAL_MUERTO - MOJARRA {int(rsi_real)} 52/58/65 DESDE 52 HASTA 68 TP0.5%->12H 0.3%->18H 0.2% V61.2 x1 $10->$20 8 POR MONEDA"
+            if rsi_real <= 28: mejor_estrat = f"01 LINEAL_MUERTO - MOJARRITA {int(rsi_real)} 5-28 DESDE 3 HASTA 28 TP0.5%->12H 0.3%->18H 0.2% V61.2 x1 $10->$20 4+4 TECHO 8 POR MONEDA"
+            else: mejor_estrat = f"01 LINEAL_MUERTO - MOJARRA {int(rsi_real)} 52/58/65 DESDE 52 HASTA 68 TP0.5%->12H 0.3%->18H 0.2% V61.2 x1 $10->$20 4+4 TECHO 8 POR MONEDA"
         else: mejor_estrat = estrategia_prevista(reg_full)
         return {"regimen": str(reg), "reg_detalle": str(reg_full), "cambio24": float(cambio24),"adx": float(adx_real), "rsi": float(rsi_real), "ema": str(ema_txt),"atr": float(atr_pct), "vol": float(vol_txt), "precio": float(precio),"madre": str(madre), "mejor_estrategia": str(mejor_estrat),"banda_inf": float(banda.get("entrada_tiburon",precio*0.97)),"banda_sup": float(banda.get("tope",precio*1.03)),"v51_nivel": 1, "v51_contador": {}, "v56_nivel_negra": 1, "v56_contador_negra": {}}
     except Exception as e:
-        return {"regimen":"LINEAL_MUERTO","cambio24":0.0,"adx":12.0,"rsi":15.0,"ema":"9>20","atr":0.23,"vol":0.05,"precio":65000.0,"madre":"NORMAL","mejor_estrategia":"01 LINEAL_MUERTO 0.5%->12H 0.3%->18H 0.2% V61.2 $10->$20 8 POR MONEDA","banda_inf":1.0,"banda_sup":2.0,"v51_nivel":1,"v51_contador":{},"v56_nivel_negra":1,"v56_contador_negra":{}}
+        return {"regimen":"LINEAL_MUERTO","cambio24":0.0,"adx":12.0,"rsi":15.0,"ema":"9>20","atr":0.23,"vol":0.05,"precio":65000.0,"madre":"NORMAL","mejor_estrategia":"01 LINEAL_MUERTO 0.5%->12H 0.3%->18H 0.2% V61.2 $10->$20 4+4 TECHO 8 POR MONEDA","banda_inf":1.0,"banda_sup":2.0,"v51_nivel":1,"v51_contador":{},"v56_nivel_negra":1,"v56_contador_negra":{}}
 
 @app.route('/api/mercado')
 def api_mercado():
@@ -1779,7 +1792,7 @@ def api_graficos():
 
 @app.route('/')
 def home():
-    html = '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V61.2 IDEA MADRE 8 POR MONEDA SIN FALSO</title><script src="https://s3.tradingview.com/tv.js"></script><style>body{margin:0;background:#0f1115;color:#d1d4dc;font-family:Arial}.top{padding:12px;background:#1e222d;position:sticky;top:0;z-index:20;border-bottom:2px solid #00ff88;font-size:12px;white-space:nowrap;overflow:auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px}.card{background:#1e222d;border-radius:8px;overflow:hidden;border:1px solid #2a2e39}.det{font-family:monospace;font-size:11px;padding:8px;background:#0e1a0e;color:#a5fca5;line-height:1.4}.det b{color:#ffcc00}.det.est{color:#00ff88;font-weight:bold}</style></head><body><div class="top" id="info">V61.2 IDEA MADRE 8 POR MONEDA SIN FALSO - Cargando...</div><div class="grid" id="grid"></div><script>async function init(){let a=await (await fetch('/api/data')).json();let MONEDAS=a.monedas||["BTCUSDT","BNBUSDT","AVAXUSDT","XRPUSDT","MBLUSDT"];document.getElementById('grid').innerHTML="";MONEDAS.forEach(sym=>{let id='tv_'+sym;let c=document.createElement('div');c.className='card';c.innerHTML=`<div id="${id}" style="height:320px"></div><div class="det" id="det-${sym}">${sym}...</div>`;document.getElementById('grid').appendChild(c);new TradingView.widget({autosize:true,symbol:"BINANCE:"+sym,interval:"5",container_id:id,theme:"dark",style:"1",locale:"es"});});load();}async function load(){try{let a=await (await fetch('/api/data')).json();document.getElementById('info').innerHTML=`V61.2 IDEA MADRE ${a.monedas.length}/40 | $${a.balance?.toFixed(2)||''} | ${a.bandas_txt||''} | ${Object.entries(a.regimenes||{}).map(e=>e[0].replace('USDT','')+':'+e[1].split('|')[0]).join(' | ')} | PROFIT $${a.tps_actual?.toFixed(2)}/$${a.meta_proxima} V61.2 SIN FALSO`;}catch(e){}try{let d=await (await fetch('/api/detalles_mercado')).json();for(let k in d){let el=document.getElementById('det-'+k);if(el&&d[k]){let x=d[k];let cambio=(x.cambio24>=0?'+':'')+Number(x.cambio24).toFixed(2)+'%';el.innerHTML=`<b>REGIMEN:</b> ${x.regimen} (${cambio}) ADX ${Number(x.adx).toFixed(1)} ATR ${Number(x.atr).toFixed(2)}% Vol ${Number(x.vol).toFixed(2)}x Madre:${x.madre} RSI ${Number(x.rsi).toFixed(1)} ${x.ema}<br><span class="est">ESTRATEGIA: ${x.mejor_estrategia} | $${Number(x.precio).toFixed(2)} V61.2 SIN FALSO</span>`;}}}catch(e){}}init();setInterval(load,5000);</script></body></html>'''
+    html = '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V61.2 IDEA MADRE 8 POR MONEDA SIN FALSO</title><script src="https://s3.tradingview.com/tv.js"></script><style>body{margin:0;background:#0f1115;color:#d1d4dc;font-family:Arial}.top{padding:12px;background:#1e222d;position:sticky;top:0;z-index:20;border-bottom:2px solid #00ff88;font-size:12px;white-space:nowrap;overflow:auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px}.card{background:#1e222d;border-radius:8px;overflow:hidden;border:1px solid #2a2e39}.det{font-family:monospace;font-size:11px;padding:8px;background:#0e1a0e;color:#a5fca5;line-height:1.4}.det b{color:#ffcc00}.det.est{color:#00ff88;font-weight:bold}</style></head><body><div class="top" id="info">V61.2 IDEA MADRE 8 POR MONEDA SIN FALSO - Cargando...</div><div class="grid" id="grid"></div><script>async function init(){let a=await (await fetch('/api/data')).json();let MONEDAS=a.monedas||["BTCUSDT","BNBUSDT"];document.getElementById('grid').innerHTML="";MONEDAS.forEach(sym=>{let id='tv_'+sym;let c=document.createElement('div');c.className='card';c.innerHTML=`<div id="${id}" style="height:320px"></div><div class="det" id="det-${sym}">${sym}...</div>`;document.getElementById('grid').appendChild(c);new TradingView.widget({autosize:true,symbol:"BINANCE:"+sym,interval:"5",container_id:id,theme:"dark",style:"1",locale:"es"});});load();}async function load(){try{let a=await (await fetch('/api/data')).json();document.getElementById('info').innerHTML=`V61.2 IDEA MADRE ${a.monedas.length}/40 | $${a.balance?.toFixed(2)||''} | ${a.bandas_txt||''} | ${Object.entries(a.regimenes||{}).map(e=>e[0].replace('USDT','')+':'+e[1].split('|')[0]).join(' | ')} | PROFIT $${a.tps_actual?.toFixed(2)}/$${a.meta_proxima} V61.2 SIN FALSO`;}catch(e){}try{let d=await (await fetch('/api/detalles_mercado')).json();for(let k in d){let el=document.getElementById('det-'+k);if(el&&d[k]){let x=d[k];let cambio=(x.cambio24>=0?'+':'')+Number(x.cambio24).toFixed(2)+'%';el.innerHTML=`<b>REGIMEN:</b> ${x.regimen} (${cambio}) ADX ${Number(x.adx).toFixed(1)} ATR ${Number(x.atr).toFixed(2)}% Vol ${Number(x.vol).toFixed(2)}x Madre:${x.madre} RSI ${Number(x.rsi).toFixed(1)} ${x.ema}<br><span class="est">ESTRATEGIA: ${x.mejor_estrategia} | $${Number(x.precio).toFixed(2)} V61.2 SIN FALSO</span>`;}}}catch(e){}}init();setInterval(load,5000);</script></body></html>'''
     return render_template_string(html, monedas=MONEDAS_ACTIVAS)
 
 @app.route('/api/data')
@@ -1788,7 +1801,7 @@ def api_data():
         target=ADMINS_IDS[0]
         if target not in USUARIOS: get_user_data(target)
         u=USUARIOS[target]
-        bandas_txt = f"V61.2 IDEA MADRE FINAL 8 POR MONEDA SIN FALSO + RESCATE 0.5%->0.3%->0.2% + CORTE 24H + ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f} DEFINITIVO"
+        bandas_txt = f"V61.2 IDEA MADRE FINAL 4+4 TECHO 8 POR MONEDA SIN FALSO + RESCATE 0.5%->0.3%->0.2% + CORTE 24H + ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f} DEFINITIVO"
         ganancia_total = u["balance"]-u["capital_inicial"]
         return jsonify({"balance":u["balance"],"capital_inicial":u["capital_inicial"],"neto_hoy":u["neto_hoy"],"modo":u["modo"],"mercado":u["mercado"],"regimen_btc":ESTADO.get("regimen","LINEAL"),"regimenes":ESTADO.get("regimenes",{}),"estrategias":u["estrategias"],"monedas":MONEDAS_ACTIVAS,"ganancia_total":ganancia_total,"bandas":BANDAS_ACTIVAS,"bandas_txt":bandas_txt,"posiciones":POSICIONES_ABIERTAS.get(target,[]),"precios":{},"meta_proxima":META_PROFIT_PARA_EXPANDIR,"tps_actual":CONTADOR_TP_EXPANSION,"v51_contadores":CONTADOR_POR_REGIMEN,"v51_niveles":EVOLUCION_NIVEL,"v56_contadores_negra":CONTADOR_NEGRA_POR_REGIMEN,"v56_niveles_negra":EVOLUCION_NIVEL_NEGRA, "escalable_esperando": ESCALABLE_ESPERANDO_OK, "candidata": CANDIDATA_ESCALABLE})
     except Exception as e:
@@ -1803,7 +1816,7 @@ if True:
         REG_PENDIENTE.setdefault(sym, "LINEAL_MUERTO")
     t = threading.Thread(target=motor_v45, daemon=False); t.start()
     threading.Thread(target=lambda: app.run(host='0.0.0.0', port=int(os.getenv('PORT', 10000)), debug=False, use_reloader=False), daemon=False).start()
-    print("V61.2 IDEA MADRE - LISTO PARA REAL - SIN FALSO + TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H + RANGOS DESDE-HASTA + ESCALABLE 100 USD + NEGRAS $10 SL -1.5%")
+    print("V61.2 IDEA MADRE - LISTO PARA REAL - SIN FALSO + TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H + RANGOS DESDE-HASTA + ESCALABLE 100 USD + NEGRAS $10->$20 SL -1.5%")
     import logging
     logging.getLogger('telebot').setLevel(logging.ERROR)
     while True:
