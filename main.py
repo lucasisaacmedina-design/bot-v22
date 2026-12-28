@@ -9,6 +9,7 @@
 # FIX 4 V61.2 RANGOS NEGRAS ESCALABLE: detectar_SHORT_sym y LOBO_NEGRO leen RANGOS_DESDE_HASTA de arriba, no 20-68 / 30-70 fijo.
 # FIXES FIJADOS CON LOBO: SOLO BTC Y BNB / CUPO 4+4 TECHO 8 POR MONEDA / BAJISTA_SUAVE REORDENADO ANTES DEL BAJISTA_FUERTE GENERICO
 # RATA_NEGRA 65-70 / SL TODAS LAS NEGRAS -1.5% / COMPOUND MOJARRA $10 A $20 A LOS $100 DE PROFIT / PROXY SOLO POR VARIABLE DE ENTORNO
+# FIX RSI: EXTREMOS 5 Y 92 EN rsi_calc, NO 32 Y 68 / SUPERVIVENCIA LEE RSI 7 COMO EL DASHBOARD, NO 14
 import os, json, threading, time, requests, math
 from datetime import datetime
 from flask import Flask, render_template_string, jsonify, request
@@ -459,7 +460,8 @@ def senal_mojarrita_supervivencia(symbol):
         velas = get_velas(symbol, "5m", 100)
         if not velas: return None
         closes = velas.get("closes", [])
-        rsi_v = rsi_calc(closes, 14)
+        # FIX: RSI 7 COMO EL DASHBOARD, NO 14
+        rsi_v = rsi_calc(closes, 7)
         if 18 <= rsi_v <= 20: return {"estrategia":"MOJARRITA_SUPERVIVENCIA","nivel":20,"tp":[0.003,0.005,0.008],"rsi":rsi_v,"tipo":"MOJARRA"}
         if 15 <= rsi_v <= 17: return {"estrategia":"MOJARRITA_SUPERVIVENCIA","nivel":17,"tp":[0.003,0.005,0.008],"rsi":rsi_v,"tipo":"MOJARRITA"}
         if 12 <= rsi_v <= 14: return {"estrategia":"MOJARRITA_SUPERVIVENCIA","nivel":14,"tp":[0.003,0.005,0.008],"rsi":rsi_v,"tipo":"MOJARRA"}
@@ -599,8 +601,9 @@ def rsi_calc(closes, period=14):
         avg_gain = sum(gains)/period
         avg_loss = sum(losses)/period
         if avg_gain == 0 and avg_loss == 0: return 55.0
-        if avg_loss == 0: return 68.0
-        if avg_gain == 0: return 32.0
+        # FIX: EXTREMOS REALES, NO 68 Y 32
+        if avg_loss == 0: return 92.0
+        if avg_gain == 0: return 5.0
         rs = avg_gain/avg_loss
         rsi = 100-(100/(1+rs))
         return max(5.0, min(92.0, rsi))
@@ -938,8 +941,7 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
             if USUARIOS[uid].get("prendido"):
                 try: bot.send_message(uid, msg)
                 except: pass
-    except Exception as e: print(f"Error notificar_cierre: {e}")
-                
+    except Exception as e: print(f"Error notificar_cierre: {e}")                
 # --- PARTE 2 V61.2 IDEA MADRE - SIN CANDADO GENERAL + SL SOLO NEGRA + ROTACION NEGRAS ---
 # FIX V61.2 PARTE 2 - LOBO:
 # FIX 3: REGIMEN POR MONEDA CON CONFIRMACION 2 VUELTAS. No caza en el primer parpadeo.
