@@ -883,12 +883,12 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
                 except: pass
     except Exception as e: print(f"Error notificar_cierre: {e}") 
         
-# --- PARTE 2 V61.4 IDEA MADRE - SIN CANDADOS + DISTANCIA POR BESTIA ---
-# V61.4: NO HAY LISTA POR REGIMEN NI CANDADO GENERAL. EL MOTOR PREGUNTA A LAS 15 BESTIAS EN CADA MONEDA.
-# DISTANCIA PROPIA DE CADA BESTIA: no se pisa con otra igual en el mismo precio, pero no frena a las demas.
-#   MOJARRA / MOJARRITA / MOJARRA_NEGRA 0.15% - PIRANA Y RATITA BLANCA/NEGRA 0.25% - MADRES SIN DISTANCIA.
+# --- PARTE 2 V61.5 IDEA MADRE - SIN CANDADOS + DISTANCIA POR BESTIA + MONTO FIJO COMPOUND ---
+# V61.5: MONTO FIJO PARA TODAS. CHICAS $10->$20 COMPOUND. MADRES $20->$40 COMPOUND.
+#   NADA DE PORCENTAJE DEL BALANCE: antes PIRANA/RATITA/RATA ponian 3.5% ($344) y LOBO 5% ($491).
+# SIN LISTA POR REGIMEN NI CANDADO GENERAL. EL MOTOR PREGUNTA A LAS 15 BESTIAS EN CADA MONEDA.
+# DISTANCIA PROPIA: MOJARRA/MOJARRITA/MOJARRA_NEGRA 0.15% - PIRANA Y RATITA 0.25% - MADRES LIBRES.
 # PRIORIDAD DE MADRE A CHICA. REGIMEN SOLO CARTEL. CUPO 4+4 TECHO 8 ES EL UNICO TOPE.
-# POSICIONES AL REINICIAR: claves a int, ninguna orden huerfana. DASHBOARD LEE LA FOTO DEL MERCADO.
 # FIXES QUE SIGUEN: SOLO BTC Y BNB / SL -1.5% TODAS LAS NEGRAS / ESCALABLE $100 CON OK
 INDICE_RONDA_DISTRIBUIDA = 0
 ESCALABLE_ESPERANDO_OK = False
@@ -896,15 +896,21 @@ CANDIDATA_ESCALABLE = {"symbol": None, "profit": 0.0, "analisis": {}}
 TODAS_LAS_BESTIAS = ["KRAKEN","TIBURON","TIBURON_NEGRO","LOBO","LOBO_NEGRO","RATA","RATA_NEGRA",
                      "PIRANA_BLANCA","PIRANA_NEGRA","RATITA_BLANCA","RATITA_NEGRA",
                      "MOJARRA","MOJARRA_NEGRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]
-# Distancia minima en % entre entradas de la MISMA bestia en la MISMA moneda. 0 = sin distancia.
 DISTANCIA_BESTIA_PCT = {
     "MOJARRA": 0.15, "MOJARRITA": 0.15, "MOJARRA_NEGRA": 0.15,
     "PIRANA_BLANCA": 0.25, "PIRANA_NEGRA": 0.25,
     "RATITA_BLANCA": 0.25, "RATITA_NEGRA": 0.25,
 }
+MADRES_MONTO = {"LOBO","LOBO_NEGRO","TIBURON","TIBURON_NEGRO","KRAKEN","RATA","RATA_NEGRA"}
+
+def get_usdt_bestia(balance_actual, estrategia):
+    # V61.5 monto fijo compound para todas, sin porcentaje del balance
+    base = get_usdt_compound_mojarra(balance_actual)
+    if estrategia in MADRES_MONTO:
+        return base * 2
+    return base
 
 def distancia_ok(sym, nombre, precio):
-    # No es un candado: solo evita que la misma bestia repita la misma entrada pegada.
     dist = DISTANCIA_BESTIA_PCT.get(nombre, 0)
     if not dist or not precio:
         return True
@@ -940,11 +946,11 @@ def obtener_top_20_rentables_binance():
             top_suben = [x[0] for x in out[:20]]
             top_caen = [x[0] for x in out[-20:]]
             top = top_suben + [s for s in top_caen if s not in top_suben]
-            print(f"V61.4 TOP40: {top} - 20 SUBEN + 20 CAEN")
+            print(f"V61.5 TOP40: {top} - 20 SUBEN + 20 CAEN")
             return top
         except:
             continue
-    print(f"V61.4 TOP40 error -> fallback CANDIDATAS")
+    print(f"V61.5 TOP40 error -> fallback CANDIDATAS")
     return CANDIDATAS
 
 def analizar_rentabilidad_moneda(sym):
@@ -1004,21 +1010,20 @@ def mandar_pensamiento_telegram():
         if ahora - ULTIMO_PENSAMIENTO < 3600: return
         ULTIMO_PENSAMIENTO = ahora
         regs_txt = "\n".join([f"{k}: {v}" for k,v in ESTADO.get("regimenes",{}).items()]) or ESTADO.get("regimen","LINEAL")
-        bandas_txt = "V61.4 SIN CANDADOS - CADA BESTIA DETECTA SOLA - DISTANCIA POR BESTIA - TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H - SL NEGRA -1.5%"
+        bandas_txt = "V61.5 SIN CANDADOS - CHICAS $10->$20 MADRES $20->$40 - TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H - SL NEGRA -1.5%"
         motivo = ESTADO.get("ultimo_motivo", ESTADO.get("regimen_detalle","Acechando..."))
-        tanque_txt = f"PROFIT ${CONTADOR_TP_EXPANSION:.2f}/${META_PROFIT_PARA_EXPANDIR:.0f} Monedas {len(MONEDAS_ACTIVAS)}/40 V61.4 4+4 TECHO 8"
-        texto = f"🐺 ACECHANDO V61.4 SIN CANDADOS\n{regs_txt}\n{bandas_txt}\n{motivo[:150]}\n{tanque_txt}\nDashboard: {WEB_URL}"
+        tanque_txt = f"PROFIT ${CONTADOR_TP_EXPANSION:.2f}/${META_PROFIT_PARA_EXPANDIR:.0f} Monedas {len(MONEDAS_ACTIVAS)}/40 V61.5 4+4 TECHO 8"
+        texto = f"🐺 ACECHANDO V61.5 SIN CANDADOS\n{regs_txt}\n{bandas_txt}\n{motivo[:150]}\n{tanque_txt}\nDashboard: {WEB_URL}"
         for uid in list(USUARIOS.keys()):
             if USUARIOS[uid].get("prendido"):
                 try: bot.send_message(uid, texto)
                 except Exception as e_tg: print(f"[PENSAMIENTO] ERROR TG a {uid}: {e_tg}")
-    except Exception as e: print(f"Error pensamiento V61.4: {e}")
+    except Exception as e: print(f"Error pensamiento V61.5: {e}")
 
 def es_short_real(estrategia):
     return estrategia in NEGRAS and estrategia != "KRAKEN"
 
 def detectar_BI_CEREBRO_DISTRIBUIDA(regimen=None):
-    # V61.4 SIN CANDADOS: pregunta a todas las bestias en todas las monedas.
     monedas_ordenadas = []
     for i in range(len(MONEDAS_ACTIVAS)):
         idx = (INDICE_RONDA_DISTRIBUIDA + i) % len(MONEDAS_ACTIVAS)
@@ -1043,7 +1048,7 @@ def detectar_BI_CEREBRO_DISTRIBUIDA(regimen=None):
             elif nombre=="KRAKEN": ok,motivo,wr = detectar_KRAKEN_sym(sym)
             elif nombre=="MOJARRITA_SUPERVIVENCIA":
                 senal = senal_mojarrita_supervivencia(sym)
-                if senal: ok=True; motivo=f"SUPERVIVENCIA NIVEL {senal['nivel']} RSI {senal['rsi']:.1f} V61.4 SIN CANDADO"; wr=0.95
+                if senal: ok=True; motivo=f"SUPERVIVENCIA NIVEL {senal['nivel']} RSI {senal['rsi']:.1f} V61.5 SIN CANDADO"; wr=0.95
             if ok and wr > 0.5:
                 score = wr + (len(TODAS_LAS_BESTIAS) - prioridad) * 0.01 - pos_moneda * 0.001
                 candidatos.append((score, motivo, sym, nombre, wr))
@@ -1051,7 +1056,7 @@ def detectar_BI_CEREBRO_DISTRIBUIDA(regimen=None):
         candidatos.sort(key=lambda x: x[0], reverse=True)
         mejor = candidatos[0]
         return True, mejor[1], mejor[2], mejor[3], mejor[4]
-    return False, "V61.4 SIN CANDADOS Esperando que alguna bestia de senal", MONEDAS_ACTIVAS[0], None, 0
+    return False, "V61.5 SIN CANDADOS Esperando que alguna bestia de senal", MONEDAS_ACTIVAS[0], None, 0
 
 def detectar_BI_CEREBRO(regimen=None):
     return detectar_BI_CEREBRO_DISTRIBUIDA(regimen)
@@ -1106,23 +1111,23 @@ def cargar_datos():
                 with open(DATA_FILE,"r") as f:
                     datos = json.load(f)
                     USUARIOS = {int(k): v for k,v in datos.items()}
-                    print(f"V61.4 USUARIOS CARGADOS {len(USUARIOS)} - {list(USUARIOS.keys())}")
+                    print(f"V61.5 USUARIOS CARGADOS {len(USUARIOS)} - {list(USUARIOS.keys())}")
             else:
                 USUARIOS = {}
         except Exception as e_us:
-            print(f"V61.4 cargar USUARIOS error {e_us}")
+            print(f"V61.5 cargar USUARIOS error {e_us}")
             USUARIOS = {}
         try:
             if ADMINS_IDS and ADMINS_IDS[0] not in USUARIOS:
                 get_user_data(ADMINS_IDS[0])
-                print(f"V61.4 ADMIN CREADO {ADMINS_IDS[0]}")
+                print(f"V61.5 ADMIN CREADO {ADMINS_IDS[0]}")
         except: pass
         try:
             if os.path.exists(POS_FILE):
                 with open(POS_FILE,"r") as f:
                     _pos = json.load(f)
                 POSICIONES_ABIERTAS = {int(k): v for k, v in _pos.items() if isinstance(v, list)}
-                print(f"V61.4 POSICIONES CONSERVADAS {sum(len(v) for v in POSICIONES_ABIERTAS.values())} - 4+4 TECHO 8")
+                print(f"V61.5 POSICIONES CONSERVADAS {sum(len(v) for v in POSICIONES_ABIERTAS.values())} - 4+4 TECHO 8")
             else: POSICIONES_ABIERTAS = {}
         except: POSICIONES_ABIERTAS = {}
         BANDAS_ACTIVAS = {}; ESTADO_PIRANA = {}; ESTADO_PIRANA_NEGRA = {}; BANDAS_TIEMPO_FUERA = {}
@@ -1150,10 +1155,10 @@ def cargar_datos():
                         if _s not in MONEDAS_ACTIVAS and len(MONEDAS_ACTIVAS) < MAX_MONEDAS:
                             MONEDAS_ACTIVAS.append(_s)
             except: pass
-        print("V61.4 SIN CANDADOS + DISTANCIA POR BESTIA - ARRANQUE CONSERVA ORDENES + 4+4 TECHO 8")
+        print("V61.5 SIN CANDADOS + MONTO FIJO - ARRANQUE CONSERVA ORDENES + 4+4 TECHO 8")
         return
     except Exception as e:
-        print(f"V61.4 cargar error {e}")
+        print(f"V61.5 cargar error {e}")
         POSICIONES_ABIERTAS = {}
 
 def verificar_tanque_bnb():
@@ -1196,7 +1201,7 @@ def inicializar_moneda_nueva_AUTO(sym):
         atr_pct = f["atr_pct"] if f else 2.0
         if atr_pct > 2.5: inf = precio * 0.94; sup = precio * 1.06
         else: inf = precio * 0.97; sup = precio * 1.03
-        BANDAS_ACTIVAS[sym] = {"entrada_tiburon": inf, "tope": sup, "tipo": "NORMAL", "activa": False, "origen_mov": f"V61.4 AUTO ATR{atr_pct:.2f}%", "creada_en": time.time()}
+        BANDAS_ACTIVAS[sym] = {"entrada_tiburon": inf, "tope": sup, "tipo": "NORMAL", "activa": False, "origen_mov": f"V61.5 AUTO ATR{atr_pct:.2f}%", "creada_en": time.time()}
         REG_ANT[sym] = "LINEAL"
         REG_CONFIRMADO[sym] = "LINEAL"
         REG_PENDIENTE[sym] = "LINEAL"
@@ -1204,7 +1209,7 @@ def inicializar_moneda_nueva_AUTO(sym):
         CONTADOR_POR_REGIMEN[sym] = {}
         EVOLUCION_NIVEL_NEGRA[sym] = {"BAJISTA": 1, "BAJISTA_SUAVE": 1, "BAJISTA_FUERTE": 1, "CRASH": 1}
         CONTADOR_NEGRA_POR_REGIMEN[sym] = {}
-        print(f"V61.4 AUTO INICIADA {sym} ${precio:.2f}")
+        print(f"V61.5 AUTO INICIADA {sym} ${precio:.2f}")
         return True
     except Exception as e:
         BANDAS_ACTIVAS[sym] = {"entrada_tiburon": get_precio_robusto(sym)*0.97, "tope": get_precio_robusto(sym)*1.03, "tipo": "NORMAL", "activa": False, "creada_en": time.time()}
@@ -1223,7 +1228,7 @@ def intentar_expandir(user_id_notify=None):
     adx = analisis.get("adx",0); rsi = analisis.get("rsi",0)
     sobre_ema = analisis.get("sobre_ema",0); vol = analisis.get("vol",0)
     direccion = analisis.get("direccion","LONG")
-    msg = f"🐺 LOBO ESCALABLE V61.4\n━━━━━━━━━━━━━━\nHicimos ${CONTADOR_TP_EXPANSION:.2f} de ganancia real\n\n🏆 MAS RENTABLE: {mejor_sym} - {direccion}\nADX: {adx:.1f} | RSI: {rsi:.0f}\nSobre EMA200: {sobre_ema:+.1f}%\nVol: {vol:.1f}x | Score: {score:.0f}\n\n¿Sumamos {mejor_sym} ({direccion}) con esos ${CONTADOR_TP_EXPANSION:.0f}?\nActual: {len(MONEDAS_ACTIVAS)}/40 -> {len(MONEDAS_ACTIVAS)+1}/40\n\nMIENTRAS TANTO SIGO CAZANDO, NO PAUSO\nTambién podés escribir SI o NO acá en el chat."
+    msg = f"🐺 LOBO ESCALABLE V61.5\n━━━━━━━━━━━━━━\nHicimos ${CONTADOR_TP_EXPANSION:.2f} de ganancia real\n\n🏆 MAS RENTABLE: {mejor_sym} - {direccion}\nADX: {adx:.1f} | RSI: {rsi:.0f}\nSobre EMA200: {sobre_ema:+.1f}%\nVol: {vol:.1f}x | Score: {score:.0f}\n\n¿Sumamos {mejor_sym} ({direccion}) con esos ${CONTADOR_TP_EXPANSION:.0f}?\nActual: {len(MONEDAS_ACTIVAS)}/40 -> {len(MONEDAS_ACTIVAS)+1}/40\n\nMIENTRAS TANTO SIGO CAZANDO, NO PAUSO\nTambién podés escribir SI o NO acá en el chat."
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton(f"✅ SI SUMAMOS {mejor_sym} ({direccion}) con $100", callback_data=f"AUTH_ADD_{mejor_sym}"), types.InlineKeyboardButton(f"❌ NO", callback_data=f"REJECT_{mejor_sym}"))
     try:
@@ -1257,7 +1262,7 @@ def handle_callback(call):
             if nueva not in MONEDAS_ACTIVAS and len(MONEDAS_ACTIVAS) < MAX_MONEDAS:
                 MONEDAS_ACTIVAS.append(nueva)
                 inicializar_moneda_nueva_AUTO(nueva)
-                ESTADO["regimenes"].setdefault(nueva, f"LINEAL Iniciada por ESCALABLE V61.4 con ${CANDIDATA_ESCALABLE.get('profit',100):.0f}")
+                ESTADO["regimenes"].setdefault(nueva, f"LINEAL Iniciada por ESCALABLE V61.5 con ${CANDIDATA_ESCALABLE.get('profit',100):.0f}")
                 profit_usado = CANDIDATA_ESCALABLE.get("profit",100)
                 CONTADOR_TP_EXPANSION = 0
                 ESCALABLE_ESPERANDO_OK = False
@@ -1265,7 +1270,7 @@ def handle_callback(call):
                 CANDIDATAS_CACHE["proxima"] = None; CANDIDATAS_CACHE["_aviso_meta"] = 0
                 guardar_datos()
                 bot.answer_callback_query(call.id, f"{nueva} AUTORIZADA!")
-                bot.send_message(call.message.chat.id, f"🐺 V61.4 ESCALABLE OK\n{nueva} sumada con ${profit_usado:.0f}\nAhora {len(MONEDAS_ACTIVAS)}/40 monedas", reply_markup=None)
+                bot.send_message(call.message.chat.id, f"🐺 V61.5 ESCALABLE OK\n{nueva} sumada con ${profit_usado:.0f}\nAhora {len(MONEDAS_ACTIVAS)}/40 monedas", reply_markup=None)
             else:
                 bot.answer_callback_query(call.id, "Ya agregada o tope")
                 ESCALABLE_ESPERANDO_OK = False
@@ -1276,9 +1281,9 @@ def handle_callback(call):
             CONTADOR_TP_EXPANSION = 0
             guardar_datos()
             bot.answer_callback_query(call.id, f"{rechazada} Rechazada - seguimos con {len(MONEDAS_ACTIVAS)}/40")
-            bot.send_message(call.message.chat.id, f"V61.4 {rechazada} rechazada. Seguimos cazando con {len(MONEDAS_ACTIVAS)}/40. Cuando hagamos otros $100 te aviso de nuevo.", reply_markup=None)
+            bot.send_message(call.message.chat.id, f"V61.5 {rechazada} rechazada. Seguimos cazando con {len(MONEDAS_ACTIVAS)}/40. Cuando hagamos otros $100 te aviso de nuevo.", reply_markup=None)
     except Exception as e:
-        print(f"Error callback V61.4: {e}")
+        print(f"Error callback V61.5: {e}")
         bot.answer_callback_query(call.id, "Error")
         ESCALABLE_ESPERANDO_OK = False
 
@@ -1298,10 +1303,10 @@ def fmt_precio(p):
         return f"${p:.2f}"
     except: return "$0.00"
 
-# ================= V61.4 MOTOR SIN CANDADOS =================
+# ================= V61.5 MOTOR SIN CANDADOS =================
 def motor_v45():
     global CONTADOR_TP_EXPANSION, BTC_PRECIOS_15M, CONTADOR_SL_NEGRA_SEGUIDOS, INDICE_RONDA_DISTRIBUIDA
-    print(f">>> MOTOR V61.4 SIN CANDADOS + DISTANCIA POR BESTIA {len(MONEDAS_ACTIVAS)}/{MAX_MONEDAS} - 4+4 TECHO 8")
+    print(f">>> MOTOR V61.5 SIN CANDADOS + MONTO FIJO {len(MONEDAS_ACTIVAS)}/{MAX_MONEDAS} - 4+4 TECHO 8")
     time.sleep(5)
     while True:
         try:
@@ -1348,7 +1353,7 @@ def motor_v45():
                         es_vieja_350 = pos.get("usdt",0) >= 100
                         es_corte_24h = (horas_hold >= limite_corte and not es_vieja_350)
                         if es_corte_24h:
-                            print(f"[V61.4 CORTE {limite_corte}H] {pos['symbol']} {pos.get('estrategia')} {horas_hold:.1f}H -> CIERRE A MERCADO")
+                            print(f"[V61.5 CORTE {limite_corte}H] {pos['symbol']} {pos.get('estrategia')} {horas_hold:.1f}H -> CIERRE A MERCADO")
                         if es_rescate:
                             tp_usar = tp_rescate_escalonado(pos)
                         elif es_mojarra_inmortal:
@@ -1400,29 +1405,27 @@ def motor_v45():
                             tag_rescate = " RESCATE" if es_rescate else ""
                             if cerrar == "CORTE_24H": tag_rescate = " CORTE_24H"
                             tag_paper = " PAPER" if pos.get("simulado") or es_cierre_simulado else ""
-                            u["historial"].append(f"{ahora_art().strftime('%H:%M:%S')} {estr}{tag_rescate}{tag_paper} {pos['symbol']} {cerrar} ${pnl:+.2f} TP:{tp_usar:.1f}% V61.4 SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estr)}")
+                            u["historial"].append(f"{ahora_art().strftime('%H:%M:%S')} {estr}{tag_rescate}{tag_paper} {pos['symbol']} {cerrar} ${pnl:+.2f} TP:{tp_usar:.1f}% V61.5 SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estr)}")
                             try: notificar_cierre(pos["symbol"], estr+tag_rescate+tag_paper, precio_actual, pnl, pnl_pct_actual, es_tp=es_tp)
                             except: pass
                             POSICIONES_ABIERTAS[user_id].remove(pos)
                             guardar_datos()
-                    except Exception as e: print(f"Error cierre V61.4 {e}")
+                    except Exception as e: print(f"Error cierre V61.5 {e}")
                 if not u.get("prendido", False): continue
                 ok,motivo,symbol_elegido,estrategia_elegida,fuerza = detectar_BI_CEREBRO_DISTRIBUIDA()
                 if ok and estrategia_elegida:
                     ok_cupo2, motivo_cupo2 = puede_abrir_V614(symbol_elegido, estrategia_elegida)
                     if not ok_cupo2:
-                        print(f"[V61.4 CUPO] {motivo_cupo2}")
+                        print(f"[V61.5 CUPO] {motivo_cupo2}")
                         continue
-                    if estrategia_elegida in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA","MOJARRA_NEGRA","PIRANA_NEGRA","RATITA_NEGRA","RATA_NEGRA"]:
-                        usdt_a_usar = get_usdt_compound_mojarra(u["balance"])
-                    elif estrategia_elegida in ["LOBO","TIBURON","LOBO_NEGRO","TIBURON_NEGRO"]: usdt_a_usar = max(15, u["balance"]*0.05)
-                    else: usdt_a_usar = max(10, u["balance"]*0.035)
+                    # V61.5 monto fijo compound, sin porcentaje del balance
+                    usdt_a_usar = get_usdt_bestia(u["balance"], estrategia_elegida)
                     if estrategia_elegida in ["LOBO","LOBO_NEGRO"]: tp_final = TP_FIJO_LOBO
                     elif estrategia_elegida in ["TIBURON","TIBURON_NEGRO"]: tp_final = TP_FIJO_TIBURON_MIN
                     elif estrategia_elegida == "KRAKEN": tp_final = TP_FIJO_KRAKEN
                     elif estrategia_elegida in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA","MOJARRA_NEGRA"]: tp_final = TP_BASE_V594
                     else: tp_final = TP_FIJO_RATA
-                    print(f"CAZANDO V61.4 {symbol_elegido} {estrategia_elegida} {motivo} ${usdt_a_usar} TP{tp_final}%")
+                    print(f"CAZANDO V61.5 {symbol_elegido} {estrategia_elegida} {motivo} ${usdt_a_usar} TP{tp_final}%")
                     lado = "SELL" if es_short_real(estrategia_elegida) else "BUY"
                     exito, res, precio = ejecutar_orden_real(symbol_elegido, lado, usdt_a_usar)
                     es_simulado = isinstance(res, dict) and res.get("simulado")
@@ -1441,7 +1444,7 @@ def motor_v45():
                         banda_txt = f"{b.get('entrada_tiburon',precio*0.97):.0f}->{b.get('tope',precio*1.10):.0f} {b.get('tipo','')}"
                         try:
                             tag_paper_msg = " PAPER" if es_simulado else ""
-                            msg = f"🐺 PRESA CAZADA V61.4{tag_paper_msg} SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estrategia_elegida)}\nPar: {symbol_elegido}\nEstrategia: {estrategia_elegida}\nEntrada: {fmt_precio(precio)}\nMonto: ${usdt_a_usar:.2f}\nTP: {tp_final:.1f}% FIJO | Banda: {banda_txt}\n{motivo[:120]}\n{WEB_URL}"
+                            msg = f"🐺 PRESA CAZADA V61.5{tag_paper_msg} SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estrategia_elegida)}\nPar: {symbol_elegido}\nEstrategia: {estrategia_elegida}\nEntrada: {fmt_precio(precio)}\nMonto: ${usdt_a_usar:.2f}\nTP: {tp_final:.1f}% FIJO | Banda: {banda_txt}\n{motivo[:120]}\n{WEB_URL}"
                             for uid in list(USUARIOS.keys()):
                                 if USUARIOS[uid].get("prendido"):
                                     try: bot.send_message(uid, msg)
@@ -1450,7 +1453,7 @@ def motor_v45():
             guardar_datos()
             time.sleep(10)
         except Exception as e:
-            print(f"Error motor V61.4 {e}")
+            print(f"Error motor V61.5 {e}")
             time.sleep(10)
 
 def intentar_comprar(sym, motivo=""): return True
@@ -1463,9 +1466,9 @@ def get_menu():
 def start(m):
     try:
         u=get_user_data(m.chat.id)
-        estado_txt = f"V61.4 SIN CANDADOS {len(MONEDAS_ACTIVAS)}/{MAX_MONEDAS}" if u["prendido"] else "APAGADO"
+        estado_txt = f"V61.5 SIN CANDADOS {len(MONEDAS_ACTIVAS)}/{MAX_MONEDAS}" if u["prendido"] else "APAGADO"
         regs="\n".join([f"{k}:{v.split()[0]}" for k,v in ESTADO.get("regimenes",{}).items()]) or ESTADO['regimen'].split()[0]
-        bot.send_message(m.chat.id,f"V61.4 IDEA MADRE {estado_txt}\n{regs}\nBal ${u['balance']:.2f}\n{WEB_URL}",reply_markup=get_menu())
+        bot.send_message(m.chat.id,f"V61.5 IDEA MADRE {estado_txt}\n{regs}\nBal ${u['balance']:.2f}\n{WEB_URL}",reply_markup=get_menu())
     except Exception as e: print(f"START ERROR {e}")
 
 @bot.message_handler(func=lambda m: m.text=="BALANCE")
@@ -1486,7 +1489,7 @@ def balance(m):
         disponible = total - en_juego
         if disponible < 0: disponible = total
         total_acum = total - u.get("capital_inicial",10000)
-        msg = f"🐺 V61.4 SIN CANDADOS {len(posiciones)} ABIERTAS\n━━━━━━━━━━━━━━\n📊 MERCADO:\n{regs_txt}\n💰 BALANCE:\nTotal: ${total:.2f}\nHoy: ${u.get('neto_hoy',0):+.2f} ({u.get('ganadas',0)} devoradas)\nAcumulado: ${total_acum:+.2f}\nEn Juego: ${en_juego:.0f} ({len(posiciones)} ordenes)\nDisponible: ${disponible:.2f}\n\n🎯 V61.4: SIN CANDADOS | DISTANCIA POR BESTIA | 4+4 TECHO 8 | TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H | COMPOUND $10->$20 | SL NEGRAS -1.5% | ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f}\n{WEB_URL}"
+        msg = f"🐺 V61.5 SIN CANDADOS {len(posiciones)} ABIERTAS\n━━━━━━━━━━━━━━\n📊 MERCADO:\n{regs_txt}\n💰 BALANCE:\nTotal: ${total:.2f}\nHoy: ${u.get('neto_hoy',0):+.2f} ({u.get('ganadas',0)} devoradas)\nAcumulado: ${total_acum:+.2f}\nEn Juego: ${en_juego:.0f} ({len(posiciones)} ordenes)\nDisponible: ${disponible:.2f}\n\n🎯 V61.5: SIN CANDADOS | CHICAS $10->$20 MADRES $20->$40 | 4+4 TECHO 8 | TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H | SL NEGRAS -1.5% | ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f}\n{WEB_URL}"
         bot.send_message(m.chat.id, msg, reply_markup=get_menu())
     except Exception as e: print(f"BALANCE ERROR: {e}")
 
@@ -1496,9 +1499,9 @@ def ordenes(m):
         uid = m.chat.id
         posiciones = POSICIONES_ABIERTAS.get(uid, [])
         if not posiciones:
-            bot.send_message(m.chat.id, f"📋 ORDENES ABIERTAS 0 V61.4 SIN CANDADOS\n━━━━━━━━━━━━━━\nSin ordenes abiertas\nEn Juego Total: $0", reply_markup=get_menu())
+            bot.send_message(m.chat.id, f"📋 ORDENES ABIERTAS 0 V61.5 SIN CANDADOS\n━━━━━━━━━━━━━━\nSin ordenes abiertas\nEn Juego Total: $0", reply_markup=get_menu())
             return
-        msg = f"📋 ORDENES ABIERTAS {len(posiciones)} V61.4 SIN CANDADOS\n━━━━━━━━━━━━━━\n"
+        msg = f"📋 ORDENES ABIERTAS {len(posiciones)} V61.5 SIN CANDADOS\n━━━━━━━━━━━━━━\n"
         total_juego = 0
         for i,p in enumerate(posiciones[:40],1):
             try:
@@ -1520,11 +1523,11 @@ def ordenes(m):
                     if es_rescate: hace += f" RESCATE->{tp_pct:.1f}%"
                     if mins>=24*60: hace += f" -> CORTE 24H"
                 except: hace = "?"
-                tag = "RESCATE" if es_rescate else (f"V61.4 ${usdt:.0f} RANGO {RANGOS_DESDE_HASTA.get(p.get('estrategia'))}" if usdt < 100 else "VIEJA $350")
+                tag = "RESCATE" if es_rescate else (f"V61.5 ${usdt:.0f} RANGO {RANGOS_DESDE_HASTA.get(p.get('estrategia'))}" if usdt < 100 else "VIEJA $350")
                 if p.get("simulado"): tag += " PAPER"
                 msg += f"{i}. {sym} {p.get('estrategia')} {fmt_precio(entrada)} -> {fmt_precio(tp_precio)} | +{tp_pct:.1f}% | ${usdt:.0f} {tag} | {hace}\n"
             except: continue
-        msg += f"\nEn Juego Total: ${total_juego:.0f} | 4+4 TECHO 8 POR MONEDA V61.4 SIN CANDADOS"
+        msg += f"\nEn Juego Total: ${total_juego:.0f} | 4+4 TECHO 8 POR MONEDA V61.5 SIN CANDADOS"
         bot.send_message(m.chat.id, msg, reply_markup=get_menu())
     except Exception as e: print(f"ORDENES ERROR: {e}")
 
@@ -1537,7 +1540,7 @@ def historial(m):
             bot.send_message(m.chat.id, f"📜 HISTORIAL VACIO\nHoy: 0/3 | +$0.00\nTotal: 0 | +$0.00", reply_markup=get_menu())
             return
         ultimas = hist[-10:]
-        msg = f"📜 HISTORIAL ULTIMAS {len(ultimas)} V61.4 SIN CANDADOS\n━━━━━━━━━━━━━━\n"
+        msg = f"📜 HISTORIAL ULTIMAS {len(ultimas)} V61.5 SIN CANDADOS\n━━━━━━━━━━━━━━\n"
         for h in ultimas[::-1]: msg += f"{h[:90]}\n"
         msg += f"\nHoy: {u.get('ganadas',0)}/{u.get('ops_hoy',0)} | ${u.get('neto_hoy',0):+.2f}\nTotal Acum: ${u['balance']-u.get('capital_inicial',10000):+.2f}"
         bot.send_message(m.chat.id, msg, reply_markup=get_menu())
@@ -1546,7 +1549,7 @@ def historial(m):
 @bot.message_handler(func=lambda m: m.text=="PRENDER")
 def prender(m):
     u=get_user_data(m.chat.id); u["prendido"]=True; guardar_datos()
-    bot.send_message(m.chat.id,f"MANADA PRENDIDA V61.4 SIN CANDADOS 4+4 TECHO 8 POR MONEDA\nCADA BESTIA DETECTA SOLA + DISTANCIA PROPIA: MOJARRA/MOJARRITA 0.15% - PIRANA/RATITA 0.25% - MADRES LIBRES\nTP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H | LOBO 1.2% | TIBURON 5-10% | SL NEGRAS -1.5%\nCOMPOUND $10->$20 A LOS $100 | ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f} CON TU OK, SIN PAUSAR",reply_markup=get_menu())
+    bot.send_message(m.chat.id,f"MANADA PRENDIDA V61.5 SIN CANDADOS 4+4 TECHO 8 POR MONEDA\nCHICAS $10->$20 COMPOUND - MADRES $20->$40 - NADA DE PORCENTAJE DEL BALANCE\nTP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H | LOBO 1.2% | TIBURON 5-10% | SL NEGRAS -1.5%\nESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f} CON TU OK, SIN PAUSAR",reply_markup=get_menu())
 
 @bot.message_handler(func=lambda m: m.text=="EVOLUCIONAR")
 def evolucionar(m):
@@ -1563,7 +1566,7 @@ def evolucionar(m):
             intentar_expandir(m.chat.id)
             bot.send_message(m.chat.id, f"🐺 EVOLUCIONAR - Llegaste a ${CONTADOR_TP_EXPANSION:.2f}, te mandé la propuesta arriba.\n{regs}", reply_markup=get_menu())
         else:
-            bot.send_message(m.chat.id, f"🐺 EVOLUCIONAR V61.4\nFaltan ${META_PROFIT_PARA_EXPANDIR - CONTADOR_TP_EXPANSION:.2f} para el próximo escalable.\nProfit actual: ${CONTADOR_TP_EXPANSION:.2f}/${META_PROFIT_PARA_EXPANDIR:.0f}\nMonedas: {len(MONEDAS_ACTIVAS)}/40\n\nPara destrabar: CANCELAR ESCALABLE\n\n{regs}", reply_markup=get_menu())
+            bot.send_message(m.chat.id, f"🐺 EVOLUCIONAR V61.5\nFaltan ${META_PROFIT_PARA_EXPANDIR - CONTADOR_TP_EXPANSION:.2f} para el próximo escalable.\nProfit actual: ${CONTADOR_TP_EXPANSION:.2f}/${META_PROFIT_PARA_EXPANDIR:.0f}\nMonedas: {len(MONEDAS_ACTIVAS)}/40\n\nPara destrabar: CANCELAR ESCALABLE\n\n{regs}", reply_markup=get_menu())
     except Exception as e:
         print(f"EVOLUCIONAR ERROR: {e}")
 
@@ -1581,7 +1584,7 @@ def retirar_ganancias(m):
         u["neto_hoy"] = 0.0
         CONTADOR_TP_EXPANSION = 0
         guardar_datos()
-        bot.send_message(m.chat.id, f"💰 RETIRO GANANCIAS OK V61.4\nRetirado: ${ganancia:+.2f}\nBalance ahora: ${u['balance']:.2f}\nEn juego sigue: ${en_juego:.0f}\nSeguimos cazando con {len(MONEDAS_ACTIVAS)}/40", reply_markup=get_menu())
+        bot.send_message(m.chat.id, f"💰 RETIRO GANANCIAS OK V61.5\nRetirado: ${ganancia:+.2f}\nBalance ahora: ${u['balance']:.2f}\nEn juego sigue: ${en_juego:.0f}\nSeguimos cazando con {len(MONEDAS_ACTIVAS)}/40", reply_markup=get_menu())
     except Exception as e:
         print(f"RETIRAR GANANCIAS ERROR: {e}")
         bot.send_message(m.chat.id, "Error al retirar ganancias, intentá de nuevo.", reply_markup=get_menu())
@@ -1630,12 +1633,12 @@ def aceptar_escalable_texto(m):
         if nueva not in MONEDAS_ACTIVAS and len(MONEDAS_ACTIVAS) < MAX_MONEDAS:
             MONEDAS_ACTIVAS.append(nueva)
             inicializar_moneda_nueva_AUTO(nueva)
-            ESTADO["regimenes"].setdefault(nueva, f"LINEAL Iniciada por ESCALABLE V61.4 con ${profit_usado:.0f}")
+            ESTADO["regimenes"].setdefault(nueva, f"LINEAL Iniciada por ESCALABLE V61.5 con ${profit_usado:.0f}")
             CONTADOR_TP_EXPANSION = 0
             ESCALABLE_ESPERANDO_OK = False
             CANDIDATA_ESCALABLE = {"symbol": None, "profit": 0.0, "analisis": {}}
             guardar_datos()
-            bot.send_message(m.chat.id, f"🐺 V61.4 ESCALABLE OK\n{nueva} sumada con ${profit_usado:.0f}\nAhora {len(MONEDAS_ACTIVAS)}/40 monedas", reply_markup=get_menu())
+            bot.send_message(m.chat.id, f"🐺 V61.5 ESCALABLE OK\n{nueva} sumada con ${profit_usado:.0f}\nAhora {len(MONEDAS_ACTIVAS)}/40 monedas", reply_markup=get_menu())
         else:
             ESCALABLE_ESPERANDO_OK = False
             bot.send_message(m.chat.id, "Ya agregada o tope 40/40.", reply_markup=get_menu())
@@ -1665,7 +1668,7 @@ def info_sym(sym):
                 "v51_nivel": 1, "v51_contador": {}, "v56_nivel_negra": 1, "v56_contador_negra": {}}
     except Exception as e:
         return {"regimen":"LINEAL","cambio24":0.0,"adx":0.0,"rsi":50.0,"ema":"EMA200?","atr":0.0,"vol":1.0,
-                "precio":get_precio_robusto(sym),"madre":"NORMAL","mejor_estrategia":"V61.4 SIN CANDADOS",
+                "precio":get_precio_robusto(sym),"madre":"NORMAL","mejor_estrategia":"V61.5 SIN CANDADOS",
                 "banda_inf":1.0,"banda_sup":2.0,"v51_nivel":1,"v51_contador":{},
                 "v56_nivel_negra":1,"v56_contador_negra":{}}
 
@@ -1684,7 +1687,7 @@ def api_detalles_mercado():
                         "adx": float(inf.get("adx",0.0)), "madre": str(inf.get("madre","NORMAL")),
                         "rsi": float(inf.get("rsi",50.0)), "ema": str(inf.get("ema","")),
                         "atr": float(inf.get("atr",0.0)), "vol": float(inf.get("vol",1.0)),
-                        "mejor_estrategia": str(inf.get("mejor_estrategia","V61.4")),
+                        "mejor_estrategia": str(inf.get("mejor_estrategia","V61.5")),
                         "v51_nivel": 1, "v51_contador": {}, "v56_nivel_negra": 1, "v56_contador_negra": {},
                         "precio": float(inf.get("precio",0.0)),
                         "banda_inf": float(inf.get("banda_inf",1.0)), "banda_sup": float(inf.get("banda_sup",2.0))}
@@ -1703,7 +1706,7 @@ def api_graficos():
 
 @app.route('/')
 def home():
-    html = '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V61.4 SIN CANDADOS</title><script src="https://s3.tradingview.com/tv.js"></script><style>body{margin:0;background:#0f1115;color:#d1d4dc;font-family:Arial}.top{padding:12px;background:#1e222d;position:sticky;top:0;z-index:20;border-bottom:2px solid #00ff88;font-size:12px;white-space:nowrap;overflow:auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px}.card{background:#1e222d;border-radius:8px;overflow:hidden;border:1px solid #2a2e39}.det{font-family:monospace;font-size:11px;padding:8px;background:#0e1a0e;color:#a5fca5;line-height:1.4}.det b{color:#ffcc00}.det.est{color:#00ff88;font-weight:bold}</style></head><body><div class="top" id="info">V61.4 SIN CANDADOS - Cargando...</div><div class="grid" id="grid"></div><script>async function init(){let a=await (await fetch('/api/data')).json();let MONEDAS=a.monedas||["BTCUSDT","BNBUSDT"];document.getElementById('grid').innerHTML="";MONEDAS.forEach(sym=>{let id='tv_'+sym;let c=document.createElement('div');c.className='card';c.innerHTML=`<div id="${id}" style="height:320px"></div><div class="det" id="det-${sym}">${sym}...</div>`;document.getElementById('grid').appendChild(c);new TradingView.widget({autosize:true,symbol:"BINANCE:"+sym,interval:"5",container_id:id,theme:"dark",style:"1",locale:"es"});});load();}async function load(){try{let a=await (await fetch('/api/data')).json();document.getElementById('info').innerHTML=`V61.4 SIN CANDADOS ${a.monedas.length}/40 | $${a.balance?.toFixed(2)||''} | ${Object.entries(a.regimenes||{}).map(e=>e[0].replace('USDT','')+':'+e[1].split('|')[0]).join(' | ')} | PROFIT $${a.tps_actual?.toFixed(2)}/$${a.meta_proxima}`;}catch(e){}try{let d=await (await fetch('/api/detalles_mercado')).json();for(let k in d){let el=document.getElementById('det-'+k);if(el&&d[k]){let x=d[k];let cambio=(x.cambio24>=0?'+':'')+Number(x.cambio24).toFixed(2)+'%';el.innerHTML=`<b>REGIMEN:</b> ${x.regimen} (${cambio}) ADX ${Number(x.adx).toFixed(1)} ATR ${Number(x.atr).toFixed(2)}% Vol ${Number(x.vol).toFixed(2)}x RSI ${Number(x.rsi).toFixed(1)} ${x.ema}<br><span class="est">ESTRATEGIA: ${x.mejor_estrategia} | $${Number(x.precio).toFixed(2)} V61.4 SIN CANDADOS</span>`;}}}catch(e){}}init();setInterval(load,5000);</script></body></html>'''
+    html = '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V61.5 SIN CANDADOS</title><script src="https://s3.tradingview.com/tv.js"></script><style>body{margin:0;background:#0f1115;color:#d1d4dc;font-family:Arial}.top{padding:12px;background:#1e222d;position:sticky;top:0;z-index:20;border-bottom:2px solid #00ff88;font-size:12px;white-space:nowrap;overflow:auto}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px}.card{background:#1e222d;border-radius:8px;overflow:hidden;border:1px solid #2a2e39}.det{font-family:monospace;font-size:11px;padding:8px;background:#0e1a0e;color:#a5fca5;line-height:1.4}.det b{color:#ffcc00}.det.est{color:#00ff88;font-weight:bold}</style></head><body><div class="top" id="info">V61.5 SIN CANDADOS - Cargando...</div><div class="grid" id="grid"></div><script>async function init(){let a=await (await fetch('/api/data')).json();let MONEDAS=a.monedas||["BTCUSDT","BNBUSDT"];document.getElementById('grid').innerHTML="";MONEDAS.forEach(sym=>{let id='tv_'+sym;let c=document.createElement('div');c.className='card';c.innerHTML=`<div id="${id}" style="height:320px"></div><div class="det" id="det-${sym}">${sym}...</div>`;document.getElementById('grid').appendChild(c);new TradingView.widget({autosize:true,symbol:"BINANCE:"+sym,interval:"5",container_id:id,theme:"dark",style:"1",locale:"es"});});load();}async function load(){try{let a=await (await fetch('/api/data')).json();document.getElementById('info').innerHTML=`V61.5 SIN CANDADOS ${a.monedas.length}/40 | $${a.balance?.toFixed(2)||''} | ${Object.entries(a.regimenes||{}).map(e=>e[0].replace('USDT','')+':'+e[1].split('|')[0]).join(' | ')} | PROFIT $${a.tps_actual?.toFixed(2)}/$${a.meta_proxima}`;}catch(e){}try{let d=await (await fetch('/api/detalles_mercado')).json();for(let k in d){let el=document.getElementById('det-'+k);if(el&&d[k]){let x=d[k];let cambio=(x.cambio24>=0?'+':'')+Number(x.cambio24).toFixed(2)+'%';el.innerHTML=`<b>REGIMEN:</b> ${x.regimen} (${cambio}) ADX ${Number(x.adx).toFixed(1)} ATR ${Number(x.atr).toFixed(2)}% Vol ${Number(x.vol).toFixed(2)}x RSI ${Number(x.rsi).toFixed(1)} ${x.ema}<br><span class="est">ESTRATEGIA: ${x.mejor_estrategia} | $${Number(x.precio).toFixed(2)} V61.5 SIN CANDADOS</span>`;}}}catch(e){}}init();setInterval(load,5000);</script></body></html>'''
     return render_template_string(html, monedas=MONEDAS_ACTIVAS)
 
 @app.route('/api/data')
@@ -1712,7 +1715,7 @@ def api_data():
         target=ADMINS_IDS[0]
         if target not in USUARIOS: get_user_data(target)
         u=USUARIOS[target]
-        bandas_txt = f"V61.4 SIN CANDADOS 4+4 TECHO 8 + DISTANCIA POR BESTIA + ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f}"
+        bandas_txt = f"V61.5 SIN CANDADOS 4+4 TECHO 8 + MONTO FIJO + ESCALABLE ${META_PROFIT_PARA_EXPANDIR:.0f}"
         ganancia_total = u["balance"]-u["capital_inicial"]
         return jsonify({"balance":u["balance"],"capital_inicial":u["capital_inicial"],"neto_hoy":u["neto_hoy"],"modo":u["modo"],"mercado":u["mercado"],"regimen_btc":ESTADO.get("regimen","LINEAL"),"regimenes":ESTADO.get("regimenes",{}),"estrategias":u["estrategias"],"monedas":MONEDAS_ACTIVAS,"ganancia_total":ganancia_total,"bandas":BANDAS_ACTIVAS,"bandas_txt":bandas_txt,"posiciones":POSICIONES_ABIERTAS.get(target,[]),"precios":{},"meta_proxima":META_PROFIT_PARA_EXPANDIR,"tps_actual":CONTADOR_TP_EXPANSION,"v51_contadores":CONTADOR_POR_REGIMEN,"v51_niveles":EVOLUCION_NIVEL,"v56_contadores_negra":CONTADOR_NEGRA_POR_REGIMEN,"v56_niveles_negra":EVOLUCION_NIVEL_NEGRA, "escalable_esperando": ESCALABLE_ESPERANDO_OK, "candidata": CANDIDATA_ESCALABLE})
     except Exception as e:
@@ -1721,20 +1724,20 @@ def api_data():
 if True:
     cargar_datos()
     for sym in MONEDAS_ACTIVAS:
-        ESTADO["regimenes"].setdefault(sym, "LINEAL_MUERTO Inicializado V61.4 SIN CANDADOS")
+        ESTADO["regimenes"].setdefault(sym, "LINEAL_MUERTO Inicializado V61.5 SIN CANDADOS")
         REG_ANT.setdefault(sym, "LINEAL_MUERTO")
         REG_CONFIRMADO.setdefault(sym, "LINEAL_MUERTO")
         REG_PENDIENTE.setdefault(sym, "LINEAL_MUERTO")
     t = threading.Thread(target=motor_v45, daemon=False); t.start()
     threading.Thread(target=lambda: app.run(host='0.0.0.0', port=int(os.getenv('PORT', 10000)), debug=False, use_reloader=False), daemon=False).start()
-    print("V61.4 SIN CANDADOS + DISTANCIA POR BESTIA - 4+4 TECHO 8 - TP 0.5%->12H 0.3%->18H 0.2% + CORTE 24H - SL NEGRAS -1.5%")
+    print("V61.5 SIN CANDADOS + MONTO FIJO CHICAS $10->$20 MADRES $20->$40 - 4+4 TECHO 8")
     import logging
     logging.getLogger('telebot').setLevel(logging.ERROR)
     while True:
         try:
             try:
                 bot.delete_webhook(drop_pending_updates=True)
-                print("V61.4 Webhook borrado - polling unico SIN CANDADOS")
+                print("V61.5 Webhook borrado - polling unico SIN CANDADOS")
                 time.sleep(3)
             except Exception as e_wh: print(f"Webhook {e_wh}")
             bot.infinity_polling(timeout=60, long_polling_timeout=60, allowed_updates=["message", "callback_query"], skip_pending=True)
@@ -1744,5 +1747,5 @@ if True:
                 print(f"[ANTI-429] Telegram saturado, duermo 15s: {e}")
                 time.sleep(15)
             else:
-                print(f"Bot polling error V61.4 {e} - reintento en 10s")
+                print(f"Bot polling error V61.5 {e} - reintento en 10s")
                 time.sleep(10)
