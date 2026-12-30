@@ -889,6 +889,7 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
 # SIN LISTA POR REGIMEN NI CANDADO GENERAL. EL MOTOR PREGUNTA A LAS 15 BESTIAS EN CADA MONEDA.
 # DISTANCIA PROPIA: MOJARRA/MOJARRITA/MOJARRA_NEGRA/SUPERVIVENCIA 0.15% - PIRANA/RATITA/RATA 0.25% - LOBO 0.35%.
 # RESET DIARIO EN EL MOTOR: el contador Hoy cambia solo a medianoche.
+# RESCATE ESCALONADO SOLO MOJARRAS: madres y viejas conservan su TP y su SL.
 # PRIORIDAD DE MADRE A CHICA. REGIMEN SOLO CARTEL. CUPO 4+4 TECHO 8 ES EL UNICO TOPE.
 # FIXES QUE SIGUEN: SOLO BTC Y BNB / SL -1.5% TODAS LAS NEGRAS / ESCALABLE $100 CON OK
 INDICE_RONDA_DISTRIBUIDA = 0
@@ -1358,7 +1359,7 @@ def motor_v45():
                         es_corte_24h = (horas_hold >= limite_corte and not es_vieja_350)
                         if es_corte_24h:
                             print(f"[V61.5 CORTE {limite_corte}H] {pos['symbol']} {pos.get('estrategia')} {horas_hold:.1f}H -> CIERRE A MERCADO")
-                        if es_rescate:
+                        if es_rescate and es_mojarra_inmortal:
                             tp_usar = tp_rescate_escalonado(pos)
                         elif es_mojarra_inmortal:
                             tp_usar = get_tp_variable_mojarra(pos)
@@ -1384,10 +1385,10 @@ def motor_v45():
                             cerrar = "CORTE_24H"
                         elif not es_short:
                             if precio_actual >= tp_price: cerrar = "TP"
-                            elif not es_mojarra_inmortal and not es_rescate and precio_actual <= sl_price: cerrar = "SL"
+                            elif not es_mojarra_inmortal and precio_actual <= sl_price: cerrar = "SL"
                         else:
                             if precio_actual <= tp_price: cerrar = "TP"
-                            elif not es_mojarra_inmortal and not es_rescate and precio_actual >= sl_price: cerrar = "SL"
+                            elif not es_mojarra_inmortal and precio_actual >= sl_price: cerrar = "SL"
                         if cerrar:
                             ok_orden, res_orden, _precio_orden = ejecutar_orden_real(pos["symbol"], "BUY" if es_short else "SELL", pos["usdt"])
                             es_cierre_simulado = isinstance(res_orden, dict) and res_orden.get("simulado")
@@ -1406,7 +1407,7 @@ def motor_v45():
                             if estr not in u.get("estrategias", {}): u["estrategias"][estr] = {"ops":0,"ganadas":0,"neto":0.0}
                             u["estrategias"][estr]["ops"]+=1; u["estrategias"][estr]["neto"]+=pnl
                             u["ops_hoy"]+=1
-                            tag_rescate = " RESCATE" if es_rescate else ""
+                            tag_rescate = " RESCATE" if es_rescate and es_mojarra_inmortal else ""
                             if cerrar == "CORTE_24H": tag_rescate = " CORTE_24H"
                             tag_paper = " PAPER" if pos.get("simulado") or es_cierre_simulado else ""
                             u["historial"].append(f"{ahora_art().strftime('%H:%M:%S')} {estr}{tag_rescate}{tag_paper} {pos['symbol']} {cerrar} ${pnl:+.2f} TP:{tp_usar:.1f}% V61.5 SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estr)}")
@@ -1510,7 +1511,7 @@ def ordenes(m):
             try:
                 sym = p.get("symbol","?")
                 entrada = p.get("entrada",0)
-                es_rescate = p.get("es_rescate", False)
+                es_rescate = p.get("es_rescate", False) and p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]
                 if es_rescate: tp_pct = tp_rescate_escalonado(p)
                 elif p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]:
                     tp_pct = get_tp_variable_mojarra(p)
@@ -1751,4 +1752,4 @@ if True:
                 time.sleep(15)
             else:
                 print(f"Bot polling error V61.5 {e} - reintento en 10s")
-                time.sleep(10)    
+                time.sleep(10)
