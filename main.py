@@ -882,12 +882,13 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
                 try: bot.send_message(uid, msg)
                 except: pass
     except Exception as e: print(f"Error notificar_cierre: {e}") 
-        
+
 # --- PARTE 2 V61.5 IDEA MADRE - SIN CANDADOS + DISTANCIA POR BESTIA + MONTO FIJO COMPOUND ---
 # V61.5: MONTO FIJO PARA TODAS. CHICAS $10->$20 COMPOUND. MADRES $20->$40 COMPOUND.
 #   NADA DE PORCENTAJE DEL BALANCE: antes PIRANA/RATITA/RATA ponian 3.5% ($344) y LOBO 5% ($491).
 # SIN LISTA POR REGIMEN NI CANDADO GENERAL. EL MOTOR PREGUNTA A LAS 15 BESTIAS EN CADA MONEDA.
-# DISTANCIA PROPIA: MOJARRA/MOJARRITA/MOJARRA_NEGRA 0.15% - PIRANA Y RATITA 0.25% - MADRES LIBRES.
+# DISTANCIA PROPIA: MOJARRA/MOJARRITA/MOJARRA_NEGRA/SUPERVIVENCIA 0.15% - PIRANA/RATITA/RATA 0.25% - LOBO 0.35%.
+# RESET DIARIO EN EL MOTOR: el contador Hoy cambia solo a medianoche.
 # PRIORIDAD DE MADRE A CHICA. REGIMEN SOLO CARTEL. CUPO 4+4 TECHO 8 ES EL UNICO TOPE.
 # FIXES QUE SIGUEN: SOLO BTC Y BNB / SL -1.5% TODAS LAS NEGRAS / ESCALABLE $100 CON OK
 INDICE_RONDA_DISTRIBUIDA = 0
@@ -900,11 +901,13 @@ DISTANCIA_BESTIA_PCT = {
     "MOJARRA": 0.15, "MOJARRITA": 0.15, "MOJARRA_NEGRA": 0.15,
     "PIRANA_BLANCA": 0.25, "PIRANA_NEGRA": 0.25,
     "RATITA_BLANCA": 0.25, "RATITA_NEGRA": 0.25,
+    "RATA": 0.25, "RATA_NEGRA": 0.25,
+    "LOBO": 0.35, "LOBO_NEGRO": 0.35,
+    "MOJARRITA_SUPERVIVENCIA": 0.15,
 }
 MADRES_MONTO = {"LOBO","LOBO_NEGRO","TIBURON","TIBURON_NEGRO","KRAKEN","RATA","RATA_NEGRA"}
 
 def get_usdt_bestia(balance_actual, estrategia):
-    # V61.5 monto fijo compound para todas, sin porcentaje del balance
     base = get_usdt_compound_mojarra(balance_actual)
     if estrategia in MADRES_MONTO:
         return base * 2
@@ -1333,6 +1336,7 @@ def motor_v45():
             INDICE_RONDA_DISTRIBUIDA = (INDICE_RONDA_DISTRIBUIDA + 1) % len(MONEDAS_ACTIVAS) if MONEDAS_ACTIVAS else 0
             for user_id in list(USUARIOS.keys()):
                 u=USUARIOS[user_id]
+                check_reset_diario(u)
                 if user_id not in POSICIONES_ABIERTAS: POSICIONES_ABIERTAS[user_id] = []
                 for pos in POSICIONES_ABIERTAS[user_id][:]:
                     try:
@@ -1418,7 +1422,6 @@ def motor_v45():
                     if not ok_cupo2:
                         print(f"[V61.5 CUPO] {motivo_cupo2}")
                         continue
-                    # V61.5 monto fijo compound, sin porcentaje del balance
                     usdt_a_usar = get_usdt_bestia(u["balance"], estrategia_elegida)
                     if estrategia_elegida in ["LOBO","LOBO_NEGRO"]: tp_final = TP_FIJO_LOBO
                     elif estrategia_elegida in ["TIBURON","TIBURON_NEGRO"]: tp_final = TP_FIJO_TIBURON_MIN
@@ -1748,4 +1751,4 @@ if True:
                 time.sleep(15)
             else:
                 print(f"Bot polling error V61.5 {e} - reintento en 10s")
-                time.sleep(10)
+                time.sleep(10)    
