@@ -889,7 +889,7 @@ def notificar_cierre(sym, tipo, precio_cierre, profit_usd, profit_pct, es_tp=Tru
 # SIN LISTA POR REGIMEN NI CANDADO GENERAL. EL MOTOR PREGUNTA A LAS 15 BESTIAS EN CADA MONEDA.
 # DISTANCIA PROPIA: MOJARRA/MOJARRITA/MOJARRA_NEGRA/SUPERVIVENCIA 0.15% - PIRANA/RATITA/RATA 0.25% - LOBO 0.35%.
 # RESET DIARIO EN EL MOTOR: el contador Hoy cambia solo a medianoche.
-# RESCATE ESCALONADO SOLO MOJARRAS: madres y viejas conservan su TP y su SL.
+# RESCATE ESCALONADO SOLO MOJARRAS. COMBO MADRES: SL PROPORCIONAL + CORTE 48H + RESCATE PROPORCIONAL.
 # PRIORIDAD DE MADRE A CHICA. REGIMEN SOLO CARTEL. CUPO 4+4 TECHO 8 ES EL UNICO TOPE.
 # FIXES QUE SIGUEN: SOLO BTC Y BNB / SL -1.5% TODAS LAS NEGRAS / ESCALABLE $100 CON OK
 INDICE_RONDA_DISTRIBUIDA = 0
@@ -907,6 +907,14 @@ DISTANCIA_BESTIA_PCT = {
     "MOJARRITA_SUPERVIVENCIA": 0.15,
 }
 MADRES_MONTO = {"LOBO","LOBO_NEGRO","TIBURON","TIBURON_NEGRO","KRAKEN","RATA","RATA_NEGRA"}
+# COMBO MADRES: SL proporcional al TP
+SL_BESTIA_PCT = {
+    "LOBO": -1.2, "RATA": -0.8,
+    "PIRANA_BLANCA": -0.8, "PIRANA": -0.8,
+    "RATITA_BLANCA": -0.8, "RATITA": -0.8,
+}
+CORTE_HORAS_MADRE = 48
+RESCATE_PROPORCIONAL = {"LOBO","RATA","PIRANA_BLANCA","PIRANA","RATITA_BLANCA","RATITA"}
 
 def get_usdt_bestia(balance_actual, estrategia):
     base = get_usdt_compound_mojarra(balance_actual)
@@ -1307,6 +1315,14 @@ def fmt_precio(p):
         return f"${p:.2f}"
     except: return "$0.00"
 
+def tp_rescate_proporcional(estrategia, tp_base, horas_hold, usdt):
+    # COMBO MADRES: 12h mitad, 18h cuarto. Viejas exentas.
+    if estrategia not in RESCATE_PROPORCIONAL: return tp_base
+    if usdt >= 100: return tp_base
+    if horas_hold >= 18: return tp_base * 0.25
+    if horas_hold >= 12: return tp_base * 0.5
+    return tp_base
+
 # ================= V61.5 MOTOR SIN CANDADOS =================
 def motor_v45():
     global CONTADOR_TP_EXPANSION, BTC_PRECIOS_15M, CONTADOR_SL_NEGRA_SEGUIDOS, INDICE_RONDA_DISTRIBUIDA
@@ -1346,6 +1362,8 @@ def motor_v45():
                         es_short = es_short_real(pos.get("estrategia",""))
                         pnl_pct_actual = (precio_actual - pos["entrada"]) / pos["entrada"] * 100 if not es_short else (pos["entrada"] - precio_actual) / pos["entrada"] * 100
                         pos["profit_pct"] = pnl_pct_actual
+                        if pnl_pct_actual < pos.get("min_pnl_pct", 0.0):
+                            pos["min_pnl_pct"] = pnl_pct_actual
                         es_mojarra_inmortal = pos.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]
                         es_rescate = pos.get("es_rescate", False)
                         try:
@@ -1354,7 +1372,12 @@ def motor_v45():
                             horas_hold = (ahora_art() - dt_entry).total_seconds()/3600
                         except: horas_hold = 0
                         reg_actual_corte = ESTADO.get("regimenes",{}).get(pos["symbol"],"").split()[0]
-                        limite_corte = CORTE_HORAS_CRASH_V614 if reg_actual_corte == "CRASH" else CORTE_HORAS_V614
+                        if reg_actual_corte == "CRASH":
+                            limite_corte = CORTE_HORAS_CRASH_V614
+                        elif pos.get("estrategia") in MADRES_MONTO:
+                            limite_corte = CORTE_HORAS_MADRE
+                        else:
+                            limite_corte = CORTE_HORAS_V614
                         es_vieja_350 = pos.get("usdt",0) >= 100
                         es_corte_24h = (horas_hold >= limite_corte and not es_vieja_350)
                         if es_corte_24h:
@@ -1369,6 +1392,7 @@ def motor_v45():
                             elif pos.get("estrategia") in ["TIBURON","TIBURON_NEGRO"]: tp_usar = TP_FIJO_TIBURON_MIN
                             elif pos.get("estrategia") == "KRAKEN": tp_usar = TP_FIJO_KRAKEN
                             elif pos.get("estrategia") in ["RATA","RATA_NEGRA","RATITA","RATITA_BLANCA","RATITA_NEGRA","PIRANA_BLANCA","PIRANA_NEGRA"]: tp_usar = TP_FIJO_RATA
+                            tp_usar = tp_rescate_proporcional(pos.get("estrategia"), tp_usar, horas_hold, pos.get("usdt",0))
                         if pos.get("estrategia") == "MOJARRA_NEGRA" and pos.get("usdt",0) >= 100 and not pos.get("es_rescate"):
                             tp_usar = pos.get("tp", 0.8)
                         tp_price = pos["entrada"] * (1 + tp_usar/100) if not es_short else pos["entrada"] * (1 - tp_usar/100)
@@ -1379,6 +1403,9 @@ def motor_v45():
                         if pos.get("estrategia") in NEGRAS and pos.get("estrategia") != "KRAKEN":
                             sl_val = -1.5
                             pos["sl"] = -1.5
+                        if pos.get("estrategia") in SL_BESTIA_PCT and pos.get("usdt",0) < 100:
+                            sl_val = SL_BESTIA_PCT[pos.get("estrategia")]
+                            pos["sl"] = sl_val
                         sl_price = pos["entrada"] * (1 + sl_val/100) if not es_short else pos["entrada"] * (1 - sl_val/100)
                         cerrar = None
                         if es_corte_24h:
@@ -1410,7 +1437,7 @@ def motor_v45():
                             tag_rescate = " RESCATE" if es_rescate and es_mojarra_inmortal else ""
                             if cerrar == "CORTE_24H": tag_rescate = " CORTE_24H"
                             tag_paper = " PAPER" if pos.get("simulado") or es_cierre_simulado else ""
-                            u["historial"].append(f"{ahora_art().strftime('%H:%M:%S')} {estr}{tag_rescate}{tag_paper} {pos['symbol']} {cerrar} ${pnl:+.2f} TP:{tp_usar:.1f}% V61.5 SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estr)}")
+                            u["historial"].append(f"{ahora_art().strftime('%H:%M:%S')} {estr}{tag_rescate}{tag_paper} {pos['symbol']} {cerrar} ${pnl:+.2f} TP:{tp_usar:.1f}% MIN:{pos.get('min_pnl_pct',0.0):.2f}% V61.5 SIN CANDADO RANGO {RANGOS_DESDE_HASTA.get(estr)}")
                             try: notificar_cierre(pos["symbol"], estr+tag_rescate+tag_paper, precio_actual, pnl, pnl_pct_actual, es_tp=es_tp)
                             except: pass
                             POSICIONES_ABIERTAS[user_id].remove(pos)
@@ -1437,9 +1464,11 @@ def motor_v45():
                         print(f"[PAPER] Abro {symbol_elegido} {estrategia_elegida} a ${precio:.2f}")
                     if exito:
                         ULTIMO_TRADE[f"{symbol_elegido}_{estrategia_elegida}"]=time.time()
-                        pos = {"symbol": symbol_elegido, "estrategia": estrategia_elegida, "entrada": precio, "tp": tp_final, "sl": ESTRATEGIAS_V45[estrategia_elegida]["sl_neto"], "usdt": usdt_a_usar, "hora": ahora_art().isoformat(), "max_pnl": 0.0, "max_precio": precio, "es_rescate": False, "tp_original": tp_final, "dt_rescate": time.time(), "timestamp": time.time(), "simulado": bool(es_simulado)}
+                        pos = {"symbol": symbol_elegido, "estrategia": estrategia_elegida, "entrada": precio, "tp": tp_final, "sl": ESTRATEGIAS_V45[estrategia_elegida]["sl_neto"], "usdt": usdt_a_usar, "hora": ahora_art().isoformat(), "max_pnl": 0.0, "min_pnl_pct": 0.0, "max_precio": precio, "es_rescate": False, "tp_original": tp_final, "dt_rescate": time.time(), "timestamp": time.time(), "simulado": bool(es_simulado)}
                         if estrategia_elegida in NEGRAS and estrategia_elegida != "KRAKEN":
                             pos["sl"] = -1.5
+                        if estrategia_elegida in SL_BESTIA_PCT:
+                            pos["sl"] = SL_BESTIA_PCT[estrategia_elegida]
                         POSICIONES_ABIERTAS[user_id].append(pos)
                         reg_simple = ESTADO.get("regimenes",{}).get(symbol_elegido,"LINEAL").split()[0]
                         registrar_caza_V51(symbol_elegido, estrategia_elegida, reg_simple)
@@ -1511,21 +1540,28 @@ def ordenes(m):
             try:
                 sym = p.get("symbol","?")
                 entrada = p.get("entrada",0)
-                es_rescate = p.get("es_rescate", False) and p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]
-                if es_rescate: tp_pct = tp_rescate_escalonado(p)
-                elif p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]:
-                    tp_pct = get_tp_variable_mojarra(p)
-                else: tp_pct = p.get("tp",0.8)
-                tp_precio = entrada * (1+tp_pct/100) if not es_short_real(p.get("estrategia","")) else entrada * (1-tp_pct/100)
-                usdt = p.get("usdt",0)
-                total_juego += usdt
                 try:
                     dt = datetime.fromisoformat(p.get("hora",""))
                     if dt.tzinfo is None: dt = dt.replace(tzinfo=TZ)
                     mins = int((ahora_art() - dt).total_seconds()/60)
+                    horas_hold = mins/60
+                except:
+                    mins = 0; horas_hold = 0
+                es_rescate = p.get("es_rescate", False) and p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]
+                if es_rescate: tp_pct = tp_rescate_escalonado(p)
+                elif p.get("estrategia") in ["MOJARRA","MOJARRITA","MOJARRITA_SUPERVIVENCIA"]:
+                    tp_pct = get_tp_variable_mojarra(p)
+                else:
+                    tp_pct = p.get("tp",0.8)
+                    tp_pct = tp_rescate_proporcional(p.get("estrategia"), tp_pct, horas_hold, p.get("usdt",0))
+                tp_precio = entrada * (1+tp_pct/100) if not es_short_real(p.get("estrategia","")) else entrada * (1-tp_pct/100)
+                usdt = p.get("usdt",0)
+                total_juego += usdt
+                try:
                     hace = f"{mins}m" if mins<60 else f"{mins//60}h {mins%60}m"
                     if es_rescate: hace += f" RESCATE->{tp_pct:.1f}%"
-                    if mins>=24*60: hace += f" -> CORTE 24H"
+                    limite_txt = CORTE_HORAS_MADRE if p.get("estrategia") in MADRES_MONTO else 24
+                    if mins>=limite_txt*60: hace += f" -> CORTE {limite_txt}H"
                 except: hace = "?"
                 tag = "RESCATE" if es_rescate else (f"V61.5 ${usdt:.0f} RANGO {RANGOS_DESDE_HASTA.get(p.get('estrategia'))}" if usdt < 100 else "VIEJA $350")
                 if p.get("simulado"): tag += " PAPER"
